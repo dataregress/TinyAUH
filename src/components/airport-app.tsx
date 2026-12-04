@@ -55,6 +55,16 @@ const LIGHT_MODES: { value: Lighting | null; label: string }[] = [
   { value: "night", label: "night" },
 ];
 
+const LOGO_INK: Record<Lighting, { ink: string; sub: string; halo: string }> = {
+  day: { ink: "#1d232b", sub: "#4b5563", halo: "255, 255, 255" },
+  dusk: { ink: "#2a2131", sub: "#4d4252", halo: "252, 244, 238" },
+  night: { ink: "#f6f3ec", sub: "#c9ccd4", halo: "12, 14, 22" },
+};
+
+function silhouette(halo: string, glow: number) {
+  return `0 0 1px rgba(${halo}, 1), 0 0 2px rgba(${halo}, 0.95), 0 0 4px rgba(${halo}, 0.8), 0 1px ${glow}px rgba(${halo}, 0.9)`;
+}
+
 const COVER: Record<string, string> = {
   SKC: "Clear",
   CLR: "Clear",
@@ -390,10 +400,16 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
       />
 
       <div className="pointer-events-none absolute top-3 left-4 z-30 select-none sm:top-4 sm:left-5">
-        <h1 className="font-display text-[1.9rem] leading-none tracking-tight [text-shadow:0_1px_14px_rgba(255,255,255,0.95)] dark:[text-shadow:0_1px_14px_rgba(0,0,0,0.85)]">
+        <h1
+          className="font-display text-[1.9rem] leading-none tracking-tight transition-[color,text-shadow] duration-700"
+          style={{ color: LOGO_INK[lighting].ink, textShadow: silhouette(LOGO_INK[lighting].halo, 16) }}
+        >
           TinyAUH
         </h1>
-        <p className="mt-1 flex items-center gap-1.5 text-[0.68rem] text-muted-foreground [text-shadow:0_1px_8px_rgba(255,255,255,0.9)] dark:[text-shadow:0_1px_8px_rgba(0,0,0,0.8)]">
+        <p
+          className="mt-1 flex items-center gap-1.5 text-[0.68rem] font-medium transition-[color,text-shadow] duration-700"
+          style={{ color: LOGO_INK[lighting].sub, textShadow: silhouette(LOGO_INK[lighting].halo, 10) }}
+        >
           <span className={`size-1.5 rounded-full ${feedError ? "bg-destructive" : stale ? "bg-amber-500" : "bg-emerald-600"}`} />
           {feedError ? "Feed quiet" : stale ? "Delayed" : "Live"}
           <span aria-hidden>·</span>

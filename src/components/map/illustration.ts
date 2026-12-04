@@ -76,7 +76,7 @@ const C = {
   terminalRib: "rgba(128, 112, 80, 0.42)",
   glass: "#8ea4b3",
   glassNight: "#f6cd8e",
-  glassDusk: "#e8bd96",
+  glassDusk: "#d6c3aa",
   former: "#d5d6d3",
   vip: "#e7e4dc",
   palm: "#56783f",
@@ -565,7 +565,7 @@ export function paintTile(
     ctx.fillRect(0, 0, size, size);
     ctx.globalCompositeOperation = "source-over";
     if (params.lighting === "dusk") {
-      ctx.fillStyle = "rgba(70, 36, 70, 0.12)";
+      ctx.fillStyle = "rgba(76, 62, 104, 0.06)";
       ctx.fillRect(0, 0, size, size);
     }
     toWorld();
@@ -612,7 +612,7 @@ function insideFlat(x: number, y: number, pts: number[]) {
 
 type Ink = (color: string) => string;
 
-const GRADE: Record<Lighting, number[]> = { day: [255, 255, 255], dusk: [238, 176, 144], night: [70, 78, 104] };
+const GRADE: Record<Lighting, number[]> = { day: [255, 255, 255], dusk: [240, 228, 226], night: [70, 78, 104] };
 
 /** Colours painted after the night grade must carry it themselves. */
 function inkFor(lighting: Lighting): Ink {
