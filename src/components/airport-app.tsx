@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BookMarked, CloudSun, Info, Minus, PlaneTakeoff, Plus, ScanSearch } from "lucide-react";
 import airport from "@/data/airport.json";
-import { AirportMap, type FollowState } from "@/components/map/airport-map";
+import { AirportMap, type FollowState, type MapInfo } from "@/components/map/airport-map";
 import type { Tag } from "@/components/map/draw-aircraft";
 import { FlightBoard } from "@/components/flight-board";
 import { Badge } from "@/components/ui/badge";
@@ -61,6 +61,7 @@ const COVER: Record<string, string> = {
 
 export function AirportApp({ fontFamily }: { fontFamily: string }) {
   const [aircraft, setAircraft] = useState<LiveAircraft[]>([]);
+  const [vehicles, setVehicles] = useState<LiveAircraft[]>([]);
   const [feedSeq, setFeedSeq] = useState(0);
   const [clockSkew, setClockSkew] = useState(0);
   const [board, setBoard] = useState<BoardPayload | null>(null);
@@ -83,7 +84,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
   const [override, setOverride] = useState<Lighting | null>(null);
   const [collection, setCollection] = useState<Spotted[]>([]);
   const [found, setFound] = useState<string[]>([]);
-  const [toast, setToast] = useState<{ id: string; title: string; body: string } | null>(null);
+  const [toast, setToast] = useState<(Omit<MapInfo, "eyebrow"> & { eyebrow?: string }) | null>(null);
   const [showHint, setShowHint] = useState(false);
   const [routeEntry, setRouteEntry] = useState<{
     callsign: string;
@@ -135,6 +136,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         const response = await fetch("/api/traffic", { cache: "no-store" });
         const payload = (await response.json()) as {
           aircraft: LiveAircraft[];
+          vehicles?: LiveAircraft[];
           serverNow?: number;
           source: string | null;
           stale: boolean;
@@ -149,6 +151,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         }
         const nextAircraft = payload.aircraft ?? [];
         setAircraft(nextAircraft);
+        setVehicles(payload.vehicles ?? []);
         setFeedSeq((value) => value + 1);
         setSource(payload.source);
         setStale(Boolean(payload.stale));
@@ -263,7 +266,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 6400);
+    const timer = window.setTimeout(() => setToast(null), toast.rows?.length ? 11_000 : 6400);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -317,6 +320,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
     <main className="relative h-dvh overflow-hidden bg-[#d6d9d8] text-foreground dark:bg-[#14161b]">
       <AirportMap
         aircraft={aircraft}
+        vehicles={vehicles}
         feedSeq={feedSeq}
         clockSkew={clockSkew}
         tags={tags}
@@ -342,6 +346,10 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         onEgg={(egg) => {
           setFound(rememberFound(egg.id));
           setToast(egg);
+        }}
+        onInfo={(info) => {
+          setSelected(null);
+          setToast(info);
         }}
       />
 
@@ -559,10 +567,20 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         <div className="pointer-events-none absolute inset-x-3 bottom-24 z-40 sm:inset-x-auto sm:left-4 sm:w-[22rem]">
           <div className="rounded-2xl bg-popover/95 p-3 shadow-lg ring-1 ring-foreground/10">
             <p className="text-[0.68rem] tracking-[0.14em] text-muted-foreground uppercase">
-              {toast.id === "board" ? "Beyond the model" : "Found on the field"}
+              {toast.eyebrow ?? (toast.id === "board" ? "Beyond the model" : "Found on the field")}
             </p>
             <p className="font-display text-xl leading-tight">{toast.title}</p>
             <p className="mt-1 text-sm leading-relaxed">{toast.body}</p>
+            {toast.rows && toast.rows.length > 0 && (
+              <ul className="mt-2 divide-y divide-foreground/10 border-t border-foreground/10 text-sm">
+                {toast.rows.map((row) => (
+                  <li key={`${row.label}-${row.value}`} className="flex items-baseline justify-between gap-3 py-1">
+                    <span className="min-w-0 truncate">{row.label}</span>
+                    <span className="font-mono text-xs tabular-nums text-muted-foreground">{row.value}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       )}
@@ -585,7 +603,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
 
       <p className="pointer-events-auto absolute inset-x-0 bottom-1 z-20 text-center text-[10px] text-muted-foreground">
         <button type="button" className="underline-offset-2 hover:underline" onClick={() => setPanel("sources")}>
-          {source ? `Aircraft ${source}` : "Aircraft feed"} · Map © OpenStreetMap · Weather AWC
+          {source ? `Aircraft ${source}` : "Aircraft feed"} · Buses by timetable · Map © OpenStreetMap · Weather AWC
         </button>
       </p>
 
@@ -682,6 +700,15 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
               </DialogHeader>
               <div className="space-y-2 text-sm leading-relaxed text-muted-foreground">
                 <p>Aircraft positions from {source ?? "public ADS-B feeds"} (adsb.fi, with adsb.lol as fallback).</p>
+                <p>
+                  Yellow and red ground vehicles are airside service vehicles that carry their own ADS-B transponders, from the same
+                  feed. Most of the ramp fleet (tugs, buses, loaders) does not broadcast, so only a few show up.
+                </p>
+                <p>
+                  Public buses (A1, A2, A10, A40, K4 and N2) are placed from the Abu Dhabi Mobility timetables effective 20 March
+                  2026 along OpenStreetMap roads. Abu Dhabi publishes no live bus positions, so these are where the buses should
+                  be, not tracked. Click a teal stop sign for its next buses.
+                </p>
                 <p>Scheduled routes from adsbdb. They are airline schedules, not the clearance the crew was given.</p>
                 <p>Weather from the Aviation Weather Center METAR and TAF for OMAA.</p>
                 <p>The illustration is drawn in your browser from OpenStreetMap buildings, roads, stands and taxiways.</p>

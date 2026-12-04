@@ -4,6 +4,7 @@ import { normalizeFeed } from "../src/lib/normalize";
 import { lightingAt, solarElevation } from "../src/lib/lighting";
 import { closedRunway, favoredDirection } from "../src/lib/runways";
 import { phaseOf } from "../src/lib/aircraft";
+import { busesAt, clockText, departuresAt } from "../src/lib/transit";
 
 const south = airport.runways.find((runway) => runway.ref === "13R/31L");
 const north = airport.runways.find((runway) => runway.ref === "13L/31R");
@@ -59,6 +60,34 @@ assert.equal(sample[0].callsign, "ETD8MY");
 assert.equal(sample[0].typeName, "Airbus A380-800");
 assert.equal(sample[0].onGround, true);
 assert.ok(Math.abs(sample[0].x) < 5000);
+assert.equal(sample[0].vehicle, undefined);
+
+const ground = normalizeFeed({
+  aircraft: [
+    { hex: "~896e4a", flight: "SWEEPER6", category: "C2", alt_baro: "ground", gs: 15, track: 90, lat: 24.443, lon: 54.65, seen_pos: 2 },
+    { hex: "~896e50", flight: "LDR03   ", category: "C0", alt_baro: "ground", gs: 20, lat: 24.441, lon: 54.644, seen_pos: 2 },
+    { hex: "896e41", r: "GND", t: "GND", category: "C2", alt_baro: "ground", gs: 9, lat: 24.449, lon: 54.661, seen_pos: 2 },
+  ],
+});
+assert.deepEqual(
+  ground.map((item) => item.vehicle),
+  ["Runway sweeper", "Follow-me car", "Airside vehicle"],
+);
+assert.equal(ground[2].registration, "");
+assert.ok(ground.every((item) => item.onGround));
+
+const beforeSix = Date.parse("2026-12-04T01:58:00Z");
+assert.ok(
+  busesAt(beforeSix).some((bus) => bus.route === "A1" && bus.at === "17218"),
+  "the first A1 waits at ECC before its 06:00 departure",
+);
+const nextAtTerminal = departuresAt("17220", beforeSix, 5);
+assert.ok(nextAtTerminal.some((item) => item.route === "A1" && clockText(item.at) === "06:05"));
+assert.ok(nextAtTerminal.every((item, i) => i === 0 || item.at >= nextAtTerminal[i - 1].at));
+assert.ok(
+  busesAt(Date.parse("2026-12-04T20:12:00Z")).some((bus) => bus.route === "N2"),
+  "Friday's last N2 is still running after midnight",
+);
 
 console.log("self-check ok", {
   noonEl: Math.round(noonEl),

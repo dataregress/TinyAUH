@@ -6,13 +6,14 @@ export async function GET() {
   const { feed, stale, error } = await readFeed(40, 1500);
   if (!feed) {
     return Response.json(
-      { aircraft: [], fetchedAt: Date.now(), feedNow: Date.now(), source: null, stale: true, error },
+      { aircraft: [], vehicles: [], fetchedAt: Date.now(), feedNow: Date.now(), source: null, stale: true, error },
       { status: 502, headers: { "Cache-Control": "no-store" } },
     );
   }
   return Response.json(
     {
       aircraft: feed.aircraft,
+      vehicles: feed.vehicles,
       fetchedAt: feed.at,
       feedNow: feed.clock,
       serverNow: Date.now(),

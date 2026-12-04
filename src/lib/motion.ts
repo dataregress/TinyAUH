@@ -73,7 +73,8 @@ function addSample(track: Track, plane: LiveAircraft, t: number) {
 
   const ground = plane.onGround;
   const speedMs = plane.gsKt * KT;
-  const snapped = ground ? snapGround(plane.x, plane.y, plane.heading, plane.gsKt) : { x: plane.x, y: plane.y };
+  const snapped =
+    ground && !plane.vehicle ? snapGround(plane.x, plane.y, plane.heading, plane.gsKt) : { x: plane.x, y: plane.y };
   let x = snapped.x;
   let y = snapped.y;
   const prev = track.samples.at(-1);

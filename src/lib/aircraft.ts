@@ -34,6 +34,8 @@ export type LiveAircraft = {
   /** Feed-clock time (ms) of the position fix. */
   posAt: number;
   trackDeg: number | null;
+  /** Set for airside ground vehicles (ADS-B emitter category C1/C2); names what it probably is. */
+  vehicle?: string;
 };
 
 const TYPES: Record<string, { name: string; span: number }> = {

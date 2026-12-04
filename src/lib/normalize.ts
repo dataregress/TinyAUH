@@ -35,17 +35,19 @@ function normalizeOne(value: unknown, clock: number): LiveAircraft | null {
 
   const registration = text(raw.r);
   const typeCode = text(raw.t);
-  if (registration === "TWR" || registration === "GND") return null;
-  if (typeCode === "TWR" || typeCode === "GND") return null;
+  const category = text(raw.category) || null;
+  if (registration === "TWR" || typeCode === "TWR" || category === "C3") return null;
+  const vehicle =
+    category === "C0" || category === "C1" || category === "C2" || registration === "GND" || typeCode === "GND";
 
   const callsign = text(raw.flight);
-  if (!callsign && !registration) return null;
+  if (!callsign && !registration && !vehicle) return null;
 
   const seen = asNumber(raw.seen_pos);
   if (seen != null && seen > 120) return null;
 
   const altRaw = raw.alt_baro;
-  const onGround = altRaw === "ground";
+  const onGround = vehicle || altRaw === "ground";
   const altitudeFt = onGround ? 0 : asNumber(altRaw);
   const gsKt = asNumber(raw.gs) ?? 0;
   const trueHeading = asNumber(raw.true_heading);
@@ -54,9 +56,8 @@ function normalizeOne(value: unknown, clock: number): LiveAircraft | null {
   const heading =
     trueHeading ?? track ?? (mag != null ? (mag + 2 + 360) % 360 : 0);
   const headingKnown = trueHeading != null || track != null || mag != null;
-  const category = text(raw.category) || null;
   const description = text(raw.desc) || null;
-  const info = typeInfo(typeCode, category, description);
+  const info = vehicle ? { name: vehicleKind(callsign, category), span: 3 } : typeInfo(typeCode, category, description);
   const [x, y] = toMeters(lat, lon);
   const squawk = text(raw.squawk) || null;
   const emergencyField = text(raw.emergency);
@@ -90,7 +91,27 @@ function normalizeOne(value: unknown, clock: number): LiveAircraft | null {
     seenPosSec: seen,
     posAt: clock - Math.round((seen ?? 0) * 1000),
     trackDeg: track,
+    ...(vehicle ? { vehicle: info.name, registration: registration === "GND" ? "" : registration, typeCode: "" } : {}),
   };
+}
+
+const VEHICLES: [RegExp, string][] = [
+  [/SWEEP|FOD/, "Runway sweeper"],
+  [/^AGL|LIGHT/, "Airfield lighting van"],
+  [/FOLLOW|^FM\d|^LEAD|^LDR/, "Follow-me car"],
+  [/FIRE|CRASH|RESC|ARFF|^FT\d/, "Fire tender"],
+  [/TUG|TOW|PUSH/, "Aircraft tug"],
+  [/BIRD|WILD/, "Bird control patrol"],
+  [/OPS|OPER|INSP|AOC|SAFETY/, "Airside operations car"],
+  [/AMB|MED/, "Ambulance"],
+  [/POL|SEC/, "Security patrol"],
+  [/MAINT|ENG|WORK/, "Maintenance vehicle"],
+];
+
+function vehicleKind(callsign: string, category: string | null) {
+  const name = callsign.toUpperCase();
+  for (const [pattern, kind] of VEHICLES) if (pattern.test(name)) return kind;
+  return category === "C1" ? "Emergency vehicle" : "Airside vehicle";
 }
 
 function asRecord(value: unknown): RawAircraft | null {

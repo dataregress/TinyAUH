@@ -12,6 +12,8 @@ export type Feed = {
   clock: number;
   source: string;
   aircraft: LiveAircraft[];
+  /** Airside ground vehicles that broadcast ADS-B. Kept apart so flights, boards and lookups never see them. */
+  vehicles: LiveAircraft[];
 };
 
 type Slot = { feed: Feed | null; pending: Promise<Feed> | null; error: string };
@@ -56,7 +58,14 @@ async function pull(radiusNm: number): Promise<Feed> {
         continue;
       }
       const payload: unknown = await response.json();
-      return { at: Date.now(), clock: feedClock(payload), source: source.name, aircraft: normalizeFeed(payload) };
+      const all = normalizeFeed(payload);
+      return {
+        at: Date.now(),
+        clock: feedClock(payload),
+        source: source.name,
+        aircraft: all.filter((item) => !item.vehicle),
+        vehicles: all.filter((item) => item.vehicle && item.distanceNm < 6),
+      };
     } catch (error) {
       lastError = error instanceof Error ? error.message : lastError;
     }

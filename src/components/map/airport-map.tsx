@@ -25,6 +25,18 @@ import { drawClouds } from "@/components/map/clouds";
 import type { Scenery } from "@/components/map/illustration";
 import { TileLayer } from "@/components/map/tile-layer";
 import { flightTitle } from "@/lib/airlines";
+import { drawBus, drawStop, drawVehicle } from "@/components/map/draw-ground";
+import { BUS_STOPS, busesAt, clockText, departuresAt, type Bus, type BusStop } from "@/lib/transit";
+
+export type MapInfo = {
+  id: string;
+  eyebrow: string;
+  title: string;
+  body: string;
+  rows?: { label: string; value: string }[];
+};
+
+type Marker = { id: string; sx: number; sy: number; r: number; info: () => MapInfo };
 
 export type FollowState = {
   hex: string | null;
@@ -50,6 +62,7 @@ const WINDSOCK = {
 
 export function AirportMap({
   aircraft,
+  vehicles,
   feedSeq,
   clockSkew,
   tags,
@@ -67,8 +80,10 @@ export function AirportMap({
   onSelect,
   onFollow,
   onEgg,
+  onInfo,
 }: {
   aircraft: LiveAircraft[];
+  vehicles: LiveAircraft[];
   feedSeq: number;
   clockSkew: number;
   tags: Record<string, Tag>;
@@ -86,6 +101,7 @@ export function AirportMap({
   onSelect: (hex: string | null) => void;
   onFollow: (state: FollowState) => void;
   onEgg: (egg: { id: string; title: string; body: string }) => void;
+  onInfo: (info: MapInfo) => void;
 }) {
   const liveRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -93,6 +109,7 @@ export function AirportMap({
   const wrapRef = useRef<HTMLDivElement>(null);
   const propsRef = useRef({
     aircraft,
+    vehicles,
     feedSeq,
     clockSkew,
     tags,
@@ -110,10 +127,12 @@ export function AirportMap({
     onSelect,
     onFollow,
     onEgg,
+    onInfo,
   });
   useEffect(() => {
     propsRef.current = {
       aircraft,
+      vehicles,
       feedSeq,
       clockSkew,
       tags,
@@ -131,6 +150,7 @@ export function AirportMap({
       onSelect,
       onFollow,
       onEgg,
+      onInfo,
     };
   });
 
@@ -138,6 +158,8 @@ export function AirportMap({
   const sizeRef = useRef({ w: 1, h: 1, dpr: 1, pdpr: 1 });
   const viewRef = useRef<View>(makeView(1, 1, 0, 0));
   const tracksRef = useRef(new Map<string, Track>());
+  const vehicleTracksRef = useRef(new Map<string, Track>());
+  const markersRef = useRef<Marker[]>([]);
   const posesRef = useRef(
     new Map<string, { sx: number; sy: number; span: number; x: number; y: number }>(),
   );
@@ -184,6 +206,8 @@ export function AirportMap({
       lastClick: null as { t: number; x: number; y: number } | null,
       clickTimer: 0 as number | ReturnType<typeof setTimeout>,
       zoomAnim: null as { x: number; y: number; from: number; to: number; start: number } | null,
+      picked: null as string | null,
+      hoverMark: null as string | null,
     };
 
     const setView = (tilt: number, sizedFor: number) => {
@@ -288,7 +312,8 @@ export function AirportMap({
         return;
       }
       hoverRef.current = pick(point.x, point.y);
-      const next = hoverRef.current ? "pointer" : "grab";
+      state.hoverMark = hoverRef.current ? null : (pickMarker(point.x, point.y)?.id ?? null);
+      const next = hoverRef.current || state.hoverMark ? "pointer" : "grab";
       if (state.cursor !== next) {
         state.cursor = next;
         overlay.style.cursor = next;
@@ -311,7 +336,7 @@ export function AirportMap({
         return;
       }
       state.lastClick = { t, x: point.x, y: point.y };
-      if (pick(point.x, point.y)) {
+      if (pick(point.x, point.y) || pickMarker(point.x, point.y)) {
         handleClick(point.x, point.y);
       } else {
         clearTimeout(state.clickTimer);
@@ -348,6 +373,15 @@ export function AirportMap({
       return best?.hex ?? null;
     };
 
+    const pickMarker = (sx: number, sy: number) => {
+      let best: { marker: Marker; d: number } | null = null;
+      for (const marker of markersRef.current) {
+        const d = Math.hypot(sx - marker.sx, sy - marker.sy);
+        if (d <= marker.r && (!best || d < best.d)) best = { marker, d };
+      }
+      return best?.marker ?? null;
+    };
+
     function pauseFollow(current: typeof state) {
       if (!propsRef.current.tv || current.paused) return;
       current.paused = true;
@@ -355,8 +389,16 @@ export function AirportMap({
 
     function handleClick(sx: number, sy: number) {
       const hex = pick(sx, sy);
+      state.picked = null;
       if (hex) {
         propsRef.current.onSelect(hex);
+        return;
+      }
+      const marker = pickMarker(sx, sy);
+      if (marker) {
+        state.picked = marker.id;
+        propsRef.current.onInfo(marker.info());
+        propsRef.current.onSelect(null);
         return;
       }
       const [x, y] = viewportToWorld(camRef.current, viewRef.current, sx, sy);
@@ -422,6 +464,7 @@ export function AirportMap({
       if (props.feedSeq !== state.seenFeed) {
         state.seenFeed = props.feedSeq;
         ingest(tracksRef.current, props.aircraft, props.clockSkew, Date.now());
+        ingest(vehicleTracksRef.current, props.vehicles, props.clockSkew, Date.now());
       }
 
       if (props.zoomToken && props.zoomToken.n !== state.zoomSeen) {
@@ -562,6 +605,82 @@ export function AirportMap({
         }
       }
 
+      const markers: Marker[] = [];
+      const groundTags: { id: string; title: string; lx: number; ly: number; strong: boolean; wanted: boolean }[] = [];
+      const addMark = (
+        id: string,
+        mark: { sx: number; sy: number; r: number; lx: number; ly: number } | null,
+        info: () => MapInfo,
+        title: string,
+        showTag: boolean,
+      ) => {
+        if (!mark) return;
+        const [vx, vy] = toViewport(view, mark.sx, mark.sy);
+        if (vx < -40 || vy < -40 || vx > w + 40 || vy > h + 40) return;
+        const [ex] = toViewport(view, mark.sx + 1, mark.sy);
+        const [lx, ly] = toViewport(view, mark.lx, mark.ly);
+        markers.push({ id, sx: vx, sy: vy, r: Math.max(12, mark.r * Math.abs(ex - vx)), info });
+        const strong = id === state.picked || id === state.hoverMark;
+        groundTags.push({ id, title, lx, ly, strong, wanted: strong || showTag });
+      };
+      for (const stop of BUS_STOPS) {
+        const id = `stop:${stop.code}`;
+        const mark = drawStop({
+          ctx: liveCtx,
+          cam,
+          width: pw,
+          height: ph,
+          x: stop.x,
+          y: stop.y,
+          night,
+          highlight: id === state.picked,
+        });
+        addMark(id, mark, () => stopInfo(stop, Date.now()), stop.name, cam.mpp < 1.4);
+      }
+      for (const bus of busesAt(wall)) {
+        const id = `bus:${bus.id}`;
+        const mark = drawBus({
+          ctx: liveCtx,
+          cam,
+          width: pw,
+          height: ph,
+          x: bus.x,
+          y: bus.y,
+          heading: bus.heading,
+          fade: bus.fade,
+          night,
+          highlight: id === state.picked,
+          moving: bus.speed > 0.5,
+        });
+        addMark(id, mark, () => busInfo(bus), `${bus.route} ${bus.title}`, cam.mpp < 2.4);
+      }
+      for (const [hex, track] of vehicleTracksRef.current) {
+        const pose = advance(track, wall);
+        if (!pose) continue;
+        const quiet = wall - track.lastSeen;
+        const fade = Math.max(0, Math.min(1, 1 - (quiet - 20_000) / 20_000));
+        if (fade <= 0) continue;
+        const vehicle = track.plane;
+        const id = `veh:${hex}`;
+        const mark = drawVehicle({
+          ctx: liveCtx,
+          cam,
+          width: pw,
+          height: ph,
+          x: pose.x,
+          y: pose.y,
+          heading: pose.heading,
+          kind: vehicle.vehicle ?? "Airside vehicle",
+          fade,
+          night,
+          time: now,
+          seed: hex.length + hex.charCodeAt(hex.length - 1),
+          highlight: id === state.picked,
+        });
+        addMark(id, mark, () => vehicleInfo(vehicle, pose.speed), vehicle.callsign || vehicle.vehicle || "Vehicle", cam.mpp < 4);
+      }
+      markersRef.current = markers;
+
       const ordered = [...poses.values()].sort((a, b) => a.pose.alt - b.pose.alt);
       const drawn: {
         plane: LiveAircraft;
@@ -638,6 +757,22 @@ export function AirportMap({
         });
         boxes.push({ x: item.lx - size.w / 2, y: item.ly - size.h / 2, w: size.w, h: size.h });
       }
+      for (const item of groundTags) {
+        if (!item.wanted) continue;
+        const guess = item.title.length * 6.6 + 14;
+        const box = { x: item.lx - guess / 2, y: item.ly - 10, w: guess, h: 20 };
+        if (!item.strong && boxes.some((other) => overlaps(box, other))) continue;
+        const size = drawTag(overlayCtx, {
+          title: item.title,
+          tag: null,
+          x: item.lx,
+          y: item.ly,
+          font: props.font,
+          night,
+          strong: item.strong,
+        });
+        boxes.push({ x: item.lx - size.w / 2, y: item.ly - size.h / 2, w: size.w, h: size.h });
+      }
 
       drawWindsock(overlayCtx, project(sockRef.current.x, sockRef.current.y), props.windDir, props.lighting, now, reduced);
       drawScale(overlayCtx, camRef.current, w, h, props.lighting, props.font);
@@ -672,6 +807,47 @@ export function AirportMap({
       />
     </div>
   );
+}
+
+function busInfo(bus: Bus): MapInfo {
+  const where = bus.at
+    ? `Waiting at ${bus.calls.find((call) => call.code === bus.at)?.name ?? "the stop"}.`
+    : bus.calls.length
+      ? `Next stop: ${bus.calls[0].name}.`
+      : "Heading off the model.";
+  return {
+    id: `bus-${bus.id}`,
+    eyebrow: "Scheduled bus · not live",
+    title: `${bus.route} ${bus.title}`,
+    body: `${where} Placed from the Abu Dhabi Mobility timetable, so it shows where the bus should be, not where it is.`,
+    rows: bus.calls.slice(0, 4).map((call) => ({ label: call.name, value: clockText(call.at) })),
+  };
+}
+
+function stopInfo(stop: BusStop, ms: number): MapInfo {
+  const next = departuresAt(stop.code, ms, 5);
+  return {
+    id: `stop-${stop.code}`,
+    eyebrow: `Bus stop ${stop.code}`,
+    title: stop.name,
+    body: next.length
+      ? "Next timetabled buses, Abu Dhabi time."
+      : "No timetabled buses in the next day.",
+    rows: next.map((item) => ({
+      label: `${item.route} ${item.title}${item.arrival ? ", ends here" : ""}`,
+      value: clockText(item.at),
+    })),
+  };
+}
+
+function vehicleInfo(vehicle: LiveAircraft, speed: number): MapInfo {
+  const kt = Math.round(speed / 0.514444);
+  return {
+    id: `vehicle-${vehicle.hex}`,
+    eyebrow: "Airside vehicle · live ADS-B",
+    title: vehicle.callsign || vehicle.vehicle || "Ground vehicle",
+    body: `${vehicle.vehicle ?? "Airside vehicle"}, ${kt >= 2 ? `moving at ${kt} kt` : "standing still"}. It carries its own ADS-B transponder, so it appears in the same public feed as the aircraft. The type is a guess from its callsign.`,
+  };
 }
 
 function chooseFollow(aircraft: LiveAircraft[], previous: string | null) {
