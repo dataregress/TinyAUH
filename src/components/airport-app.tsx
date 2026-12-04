@@ -55,6 +55,9 @@ const LIGHT_MODES: { value: Lighting | null; label: string }[] = [
   { value: "night", label: "night" },
 ];
 
+const RAIL =
+  "pointer-events-auto flex flex-col gap-1 rounded-2xl bg-popover/90 p-1 shadow-[0_10px_30px_rgba(30,30,40,0.16)] ring-1 ring-foreground/10 backdrop-blur-md";
+
 const LOGO_INK: Record<Lighting, { ink: string; sub: string; halo: string }> = {
   day: { ink: "#1d232b", sub: "#4b5563", halo: "255, 255, 255" },
   dusk: { ink: "#2a2131", sub: "#4d4252", halo: "252, 244, 238" },
@@ -418,49 +421,65 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
       </div>
 
       <TooltipProvider delay={250}>
-        <nav
-          aria-label="Map tools"
-          className="pointer-events-auto absolute top-[4.75rem] left-3 z-30 flex flex-col gap-1 rounded-2xl bg-popover/90 p-1 shadow-[0_10px_30px_rgba(30,30,40,0.16)] ring-1 ring-foreground/10 backdrop-blur-md sm:left-4"
-        >
-          <RailButton label="Search flights" shortcut="/" active={searchOpen} onClick={() => setSearchOpen((value) => !value)}>
-            <Search />
-          </RailButton>
-          <RailButton
-            label="Arrivals and departures"
-            active={showBoard && wide}
-            onClick={() => {
-              if (wide) setShowBoard((value) => !value);
-              else setPanel("flights");
-            }}
-          >
-            <PlaneTakeoff />
-          </RailButton>
-          <RailButton label={tv ? "Stop following" : "TV mode: follow the action"} shortcut="T" active={tv} onClick={() => setTv((value) => !value)}>
-            <Tv />
-          </RailButton>
-          <RailButton label="Back to the airport" shortcut="0" onClick={goHome}>
-            <LocateFixed />
-          </RailButton>
-          <Separator className="mx-auto my-0.5 w-6" />
-          <RailButton label={`Collection: ${collection.length} spotted`} onClick={() => setPanel("collection")}>
-            <BookMarked />
-            {collection.length > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-4 rounded-full bg-primary px-1 text-center text-[0.6rem] leading-4 font-semibold text-primary-foreground tabular-nums">
-                {collection.length > 99 ? "99+" : collection.length}
-              </span>
-            )}
-          </RailButton>
-          <RailButton label="Field weather" onClick={() => setPanel("weather")}>
-            <CloudSun />
-          </RailButton>
-          <RailButton label="About the airport" onClick={() => setPanel("airport")}>
-            <Info />
-          </RailButton>
-        </nav>
+        <div className="pointer-events-none absolute top-3 right-3 z-30 flex flex-col items-end gap-2 sm:top-4 sm:right-4">
+          <nav aria-label="Map tools" className={RAIL}>
+            <RailButton label="Search flights" shortcut="/" active={searchOpen} onClick={() => setSearchOpen((value) => !value)}>
+              <Search />
+            </RailButton>
+            <RailButton
+              label="Arrivals and departures"
+              active={showBoard && wide}
+              onClick={() => {
+                if (wide) setShowBoard((value) => !value);
+                else setPanel("flights");
+              }}
+            >
+              <PlaneTakeoff />
+            </RailButton>
+            <RailButton label={tv ? "Stop following" : "TV mode: follow the action"} shortcut="T" active={tv} onClick={() => setTv((value) => !value)}>
+              <Tv />
+            </RailButton>
+            <RailButton label="Back to the airport" shortcut="0" onClick={goHome}>
+              <LocateFixed />
+            </RailButton>
+            <Separator className="mx-auto my-0.5 w-6" />
+            <RailButton label={`Collection: ${collection.length} spotted`} onClick={() => setPanel("collection")}>
+              <BookMarked />
+              {collection.length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-4 rounded-full bg-primary px-1 text-center text-[0.6rem] leading-4 font-semibold text-primary-foreground tabular-nums">
+                  {collection.length > 99 ? "99+" : collection.length}
+                </span>
+              )}
+            </RailButton>
+            <RailButton label="Field weather" onClick={() => setPanel("weather")}>
+              <CloudSun />
+            </RailButton>
+            <RailButton label="About the airport" onClick={() => setPanel("airport")}>
+              <Info />
+            </RailButton>
+          </nav>
+          <div role="group" aria-label="View" className={RAIL}>
+            <RailButton label="Zoom in" shortcut="+" onClick={() => setZoom({ kind: "in", n: Date.now() })}>
+              <Plus />
+            </RailButton>
+            <RailButton label="Zoom out" shortcut="-" onClick={() => setZoom({ kind: "out", n: Date.now() })}>
+              <Minus />
+            </RailButton>
+            <RailButton label={tilt ? "Look straight down" : "Tilt the view"} onClick={() => setTilt((value) => !value)}>
+              <span className="text-[11px] font-semibold">{tilt ? "2D" : "3D"}</span>
+            </RailButton>
+            <RailButton
+              label={`Lighting: ${LIGHT_MODES[lightIndex].label}. Switch to ${LIGHT_MODES[(lightIndex + 1) % LIGHT_MODES.length].label}`}
+              onClick={() => setOverride(LIGHT_MODES[(lightIndex + 1) % LIGHT_MODES.length].value)}
+            >
+              {override === "day" ? <Sun /> : override === "dusk" ? <Sunset /> : override === "night" ? <Moon /> : <SunMoon />}
+            </RailButton>
+          </div>
+        </div>
       </TooltipProvider>
 
       {searchOpen && (
-        <div className="pointer-events-auto absolute top-[4.75rem] left-[4.25rem] z-40 w-[min(22rem,calc(100vw-5.25rem))] sm:left-[4.5rem]">
+        <div className="pointer-events-auto absolute top-3 right-[4.25rem] z-40 w-[min(22rem,calc(100vw-5.25rem))] sm:top-4 sm:right-[4.75rem]">
           <label className="sr-only" htmlFor="flight-search">
             Search by flight, callsign, or registration
           </label>
@@ -507,7 +526,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
       )}
 
       {tv && (
-        <div className="pointer-events-auto absolute top-[4.75rem] right-3 z-30 flex max-w-[calc(100vw-5.5rem)] items-center gap-2 rounded-full bg-popover/92 px-3 py-1.5 text-sm shadow-md ring-1 ring-foreground/10 backdrop-blur-md sm:top-4 sm:right-auto sm:left-1/2 sm:-translate-x-1/2">
+        <div className="pointer-events-auto absolute top-[4.75rem] left-3 z-30 flex max-w-[calc(100vw-5.5rem)] items-center gap-2 rounded-full bg-popover/92 px-3 py-1.5 text-sm shadow-md ring-1 ring-foreground/10 backdrop-blur-md sm:top-4 sm:left-1/2 sm:-translate-x-1/2">
           <span className="truncate">
             {follow.paused
               ? "Follow paused"
@@ -523,44 +542,14 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         </div>
       )}
 
-      <div className="pointer-events-auto absolute top-1/2 right-3 z-30 flex -translate-y-1/2 flex-col gap-1">
-        <Button size="icon" variant="outline" className="bg-popover/90 backdrop-blur-md" onClick={() => setZoom({ kind: "in", n: Date.now() })} aria-label="Zoom in">
-          <Plus />
-        </Button>
-        <Button size="icon" variant="outline" className="bg-popover/90 backdrop-blur-md" onClick={() => setZoom({ kind: "out", n: Date.now() })} aria-label="Zoom out">
-          <Minus />
-        </Button>
-        <Button
-          size="icon"
-          variant="outline"
-          className="bg-popover/90 text-[10px] font-semibold backdrop-blur-md"
-          aria-label={tilt ? "Look straight down" : "Tilt the view"}
-          aria-pressed={tilt}
-          title={tilt ? "Look straight down" : "Tilt the view"}
-          onClick={() => setTilt((value) => !value)}
-        >
-          {tilt ? "2D" : "3D"}
-        </Button>
-        <Button
-          size="icon"
-          variant="outline"
-          className="bg-popover/90 backdrop-blur-md"
-          aria-label={`Lighting: ${LIGHT_MODES[lightIndex].label}. Switch to ${LIGHT_MODES[(lightIndex + 1) % LIGHT_MODES.length].label}`}
-          title={`Lighting: ${LIGHT_MODES[lightIndex].label}`}
-          onClick={() => setOverride(LIGHT_MODES[(lightIndex + 1) % LIGHT_MODES.length].value)}
-        >
-          {override === "day" ? <Sun /> : override === "dusk" ? <Sunset /> : override === "night" ? <Moon /> : <SunMoon />}
-        </Button>
-      </div>
-
       {showBoard && !searchOpen && (
-        <aside className="pointer-events-auto absolute top-[4.75rem] left-[4.5rem] z-20 hidden w-[23rem] rounded-2xl bg-popover/92 p-2 shadow-[0_12px_40px_rgba(30,20,10,0.22)] ring-1 ring-foreground/10 backdrop-blur-md lg:block">
+        <aside className="pointer-events-auto absolute top-4 right-[4.75rem] z-20 hidden w-[23rem] rounded-2xl bg-popover/92 p-2 shadow-[0_12px_40px_rgba(30,20,10,0.22)] ring-1 ring-foreground/10 backdrop-blur-md lg:block">
           <FlightBoard board={board} state={boardState} now={now} onPick={pickFromBoard} selectedHex={selected} />
         </aside>
       )}
 
       {selectedPlane && phase && (
-        <article className="pointer-events-auto absolute inset-x-3 bottom-8 z-30 max-h-[46dvh] overflow-auto rounded-2xl bg-popover/94 p-4 shadow-[0_16px_50px_rgba(40,28,16,0.2)] ring-1 ring-foreground/10 backdrop-blur-md sm:inset-x-auto sm:right-auto sm:bottom-10 sm:left-4 sm:w-[22rem] lg:right-16 lg:left-auto">
+        <article className="pointer-events-auto absolute inset-x-3 bottom-8 z-30 max-h-[46dvh] overflow-auto rounded-2xl bg-popover/94 p-4 shadow-[0_16px_50px_rgba(40,28,16,0.2)] ring-1 ring-foreground/10 backdrop-blur-md sm:inset-x-auto sm:right-auto sm:bottom-10 sm:left-4 sm:w-[22rem]">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-[0.68rem] tracking-[0.16em] text-muted-foreground uppercase">
@@ -792,7 +781,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
 function RailButton({
   label,
   shortcut,
-  active = false,
+  active,
   onClick,
   children,
 }: {
@@ -818,7 +807,7 @@ function RailButton({
       >
         {children}
       </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={8}>
+      <TooltipContent side="left" sideOffset={8}>
         {label}
         {shortcut && <kbd className="rounded bg-background/20 px-1 font-mono text-[0.65rem]">{shortcut}</kbd>}
       </TooltipContent>
