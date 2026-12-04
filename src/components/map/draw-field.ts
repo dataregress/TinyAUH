@@ -1,8 +1,10 @@
 import airport from "@/data/airport.json";
 import type { Camera } from "@/lib/geo";
-import { boundsVisible, ringBounds, worldToScreen } from "@/lib/geo";
+import { boundsVisible, pointInRing, ringBounds, worldToScreen } from "@/lib/geo";
 import type { Lighting } from "@/lib/lighting";
 import type { Favored } from "@/lib/runways";
+import { drawImagery } from "@/lib/tiles";
+import { drawClouds } from "@/components/map/clouds";
 
 type Pt = [number, number];
 
@@ -162,23 +164,44 @@ const PALETTES: Record<Lighting, Palette> = {
   },
 };
 
+export type MapStyle = "aerial" | "model";
+
 export function drawField(options: {
   ctx: CanvasRenderingContext2D;
   cam: Camera;
   width: number;
   height: number;
+  dpr: number;
   lighting: Lighting;
   closedRef: string | null;
   favored: Favored;
   font: string;
+  style: MapStyle;
 }) {
-  const { ctx, cam, width, height, lighting, closedRef, favored, font } = options;
+  const { ctx, cam, width, height, lighting, closedRef, favored, font, style } = options;
   const palette = PALETTES[lighting];
   const project = (x: number, y: number) => worldToScreen(cam, width, height, x, y);
 
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = palette.desert;
   ctx.fillRect(0, 0, width, height);
+
+  if (style === "aerial") {
+    drawImagery(ctx, cam, width, height, options.dpr);
+    grade(ctx, width, height, lighting);
+    if (lighting !== "day") {
+      drawApronGlow(ctx, cam, width, height, lighting);
+      drawTaxiLights(ctx, cam, width, height, lighting);
+      drawLights(ctx, cam, width, height, palette, favored, lighting);
+      if (cam.mpp < 10) drawWindows(ctx, cam, width, height, palette);
+    }
+    const closed = airport.runways.find((runway) => runway.ref === closedRef);
+    if (closed) drawClosed(ctx, closed.centerline as Pt[], closed.width, project, cam);
+    drawClouds(ctx, cam, width, height, lighting);
+    drawLabels(ctx, cam, width, height, palette, font);
+    return;
+  }
+
   drawDunes(ctx, cam, width, height, palette);
 
   traceRing(ctx, airport.fence as Pt[], project);
@@ -294,8 +317,149 @@ export function drawField(options: {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  drawLabels(ctx, cam, width, height, palette, font);
   if (lighting !== "day" && cam.mpp < 10) drawWindows(ctx, cam, width, height, palette);
+  drawClouds(ctx, cam, width, height, lighting);
+  drawLabels(ctx, cam, width, height, palette, font);
+}
+
+function grade(ctx: CanvasRenderingContext2D, width: number, height: number, lighting: Lighting) {
+  ctx.save();
+  if (lighting === "day") {
+    ctx.globalCompositeOperation = "soft-light";
+    ctx.fillStyle = "rgba(255, 226, 180, 0.35)";
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    ctx.globalCompositeOperation = "multiply";
+    ctx.fillStyle = lighting === "night" ? "rgb(78, 84, 108)" : "rgb(236, 170, 140)";
+    ctx.fillRect(0, 0, width, height);
+    if (lighting === "dusk") {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = "rgba(70, 36, 70, 0.14)";
+      ctx.fillRect(0, 0, width, height);
+    }
+  }
+  ctx.restore();
+}
+
+function drawApronGlow(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  width: number,
+  height: number,
+  lighting: Lighting,
+) {
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  const strength = lighting === "night" ? 0.16 : 0.08;
+  for (const apron of airport.aprons) {
+    const ring = apron.polygon as Pt[];
+    const bounds = ringBounds(ring);
+    if (!boundsVisible(bounds, cam, width, height, 200)) continue;
+    const step = 170;
+    for (let x = bounds.minX + step / 2; x < bounds.maxX; x += step) {
+      for (let y = bounds.minY + step / 2; y < bounds.maxY; y += step) {
+        if (!pointInRing(x, y, ring)) continue;
+        const { sx, sy } = worldToScreen(cam, width, height, x, y);
+        const r = 120 / cam.mpp;
+        if (sx < -r || sy < -r || sx > width + r || sy > height + r) continue;
+        const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+        glow.addColorStop(0, `rgba(255, 196, 120, ${strength})`);
+        glow.addColorStop(1, "rgba(255, 196, 120, 0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawTaxiLights(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  width: number,
+  height: number,
+  lighting: Lighting,
+) {
+  if (cam.mpp > 16) return;
+  const spacing = cam.mpp < 3 ? 15 : cam.mpp < 7 ? 30 : 60;
+  const r = cam.mpp < 3 ? 1.8 : 1.3;
+  ctx.save();
+  ctx.fillStyle = lighting === "night" ? "rgba(96, 255, 150, 0.95)" : "rgba(96, 255, 150, 0.7)";
+  ctx.shadowColor = "rgba(60, 255, 130, 0.9)";
+  ctx.shadowBlur = cam.mpp < 4 ? 6 : 3;
+  for (const taxiway of airport.taxiways) {
+    if (taxiway.status !== "active") continue;
+    const line = taxiway.line as Pt[];
+    if (!boundsVisible(ringBounds(line), cam, width, height)) continue;
+    let carry = 0;
+    for (let i = 0; i < line.length - 1; i++) {
+      const [ax, ay] = line[i];
+      const [bx, by] = line[i + 1];
+      const len = Math.hypot(bx - ax, by - ay);
+      let d = carry;
+      while (d < len) {
+        const t = d / len;
+        const { sx, sy } = worldToScreen(cam, width, height, ax + (bx - ax) * t, ay + (by - ay) * t);
+        if (sx > -4 && sy > -4 && sx < width + 4 && sy < height + 4) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        d += spacing;
+      }
+      carry = d - len;
+    }
+  }
+  ctx.restore();
+}
+
+function drawClosed(
+  ctx: CanvasRenderingContext2D,
+  line: Pt[],
+  widthM: number,
+  project: (x: number, y: number) => { sx: number; sy: number },
+  cam: Camera,
+) {
+  const [a, b] = [line[0], line[line.length - 1]];
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const ux = (b[0] - a[0]) / len;
+  const uy = (b[1] - a[1]) / len;
+  const px = -uy;
+  const py = ux;
+  const half = widthM / 2;
+  const corners = [
+    project(a[0] + px * half, a[1] + py * half),
+    project(b[0] + px * half, b[1] + py * half),
+    project(b[0] - px * half, b[1] - py * half),
+    project(a[0] - px * half, a[1] - py * half),
+  ];
+  ctx.save();
+  ctx.fillStyle = "rgba(214, 52, 46, 0.55)";
+  ctx.beginPath();
+  ctx.moveTo(corners[0].sx, corners[0].sy);
+  for (const corner of corners.slice(1)) ctx.lineTo(corner.sx, corner.sy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#fbf6ee";
+  ctx.lineCap = "round";
+  ctx.lineWidth = Math.max(2, 7 / cam.mpp);
+  for (let i = 0; i < 7; i++) {
+    const f = 0.06 + (i * 0.88) / 6;
+    const cx = a[0] + ux * len * f;
+    const cy = a[1] + uy * len * f;
+    const arm = Math.max(half * 0.8, 7 * cam.mpp);
+    const p1 = project(cx + (ux + px) * arm * 0.7, cy + (uy + py) * arm * 0.7);
+    const p2 = project(cx - (ux + px) * arm * 0.7, cy - (uy + py) * arm * 0.7);
+    const p3 = project(cx + (ux - px) * arm * 0.7, cy + (uy - py) * arm * 0.7);
+    const p4 = project(cx - (ux - px) * arm * 0.7, cy - (uy - py) * arm * 0.7);
+    ctx.beginPath();
+    ctx.moveTo(p1.sx, p1.sy);
+    ctx.lineTo(p2.sx, p2.sy);
+    ctx.moveTo(p3.sx, p3.sy);
+    ctx.lineTo(p4.sx, p4.sy);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawDunes(

@@ -6,7 +6,6 @@ import type { LiveAircraft } from "@/lib/aircraft";
 import {
   distanceToRing,
   fitCamera,
-  lerpAngle,
   pointInRing,
   screenToWorld,
   worldToScreen,
@@ -14,21 +13,12 @@ import {
   type Camera,
 } from "@/lib/geo";
 import type { Lighting } from "@/lib/lighting";
+import { advance, ingest, projectAhead, type Pose, type Track } from "@/lib/motion";
 import type { Favored } from "@/lib/runways";
-import { snapGround } from "@/lib/snap";
-import { drawAircraft, drawLabel, drawPrediction } from "@/components/map/draw-aircraft";
-import { drawField } from "@/components/map/draw-field";
-
-type Fix = {
-  t: number;
-  x: number;
-  y: number;
-  heading: number;
-  gs: number;
-  onGround: boolean;
-};
-
-type Track = { fixes: Fix[] };
+import { onTileLoad, preloadImagery } from "@/lib/tiles";
+import { drawAircraft, drawPath, drawTag, type Tag } from "@/components/map/draw-aircraft";
+import { drawField, type MapStyle } from "@/components/map/draw-field";
+import { flightTitle } from "@/lib/airlines";
 
 export type FollowState = {
   hex: string | null;
@@ -54,7 +44,10 @@ const WINDSOCK = {
 
 export function AirportMap({
   aircraft,
-  fetchedAt,
+  feedSeq,
+  clockSkew,
+  tags,
+  mapStyle,
   font,
   lighting,
   favored,
@@ -70,7 +63,10 @@ export function AirportMap({
   onEgg,
 }: {
   aircraft: LiveAircraft[];
-  fetchedAt: number;
+  feedSeq: number;
+  clockSkew: number;
+  tags: Record<string, Tag>;
+  mapStyle: MapStyle;
   font: string;
   lighting: Lighting;
   favored: Favored;
@@ -90,7 +86,10 @@ export function AirportMap({
   const wrapRef = useRef<HTMLDivElement>(null);
   const propsRef = useRef({
     aircraft,
-    fetchedAt,
+    feedSeq,
+    clockSkew,
+    tags,
+    mapStyle,
     font,
     lighting,
     favored,
@@ -108,7 +107,10 @@ export function AirportMap({
   useEffect(() => {
     propsRef.current = {
       aircraft,
-      fetchedAt,
+      feedSeq,
+      clockSkew,
+      tags,
+      mapStyle,
       font,
       lighting,
       favored,
@@ -131,6 +133,7 @@ export function AirportMap({
   const posesRef = useRef(
     new Map<string, { sx: number; sy: number; span: number; x: number; y: number }>(),
   );
+  const trailsRef = useRef(new Map<string, { t: number; points: [number, number][] }>());
   const hoverRef = useRef<string | null>(null);
   const sockRef = useRef({ x: 0, y: 0 });
   const readyRef = useRef(false);
@@ -149,7 +152,7 @@ export function AirportMap({
       drag: null as { x: number; y: number; cx: number; cy: number; moved: boolean } | null,
       pointers: new Map<number, { x: number; y: number }>(),
       pinch: null as { dist: number; mpp: number } | null,
-      seenFetch: 0,
+      seenFeed: -1,
       flySeen: -1,
       flyUntil: 0,
       zoomSeen: -1,
@@ -179,6 +182,10 @@ export function AirportMap({
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(wrap);
+    preloadImagery();
+    const stopTiles = onTileLoad(() => {
+      state.staticKey = "";
+    });
 
     const localPoint = (event: PointerEvent) => {
       const rect = liveCanvas.getBoundingClientRect();
@@ -320,7 +327,10 @@ export function AirportMap({
     const loop = (now: number) => {
       const props = propsRef.current;
       const { w, h, dpr } = sizeRef.current;
-      ingest(tracksRef.current, props.aircraft, props.fetchedAt, state);
+      if (props.feedSeq !== state.seenFeed) {
+        state.seenFeed = props.feedSeq;
+        ingest(tracksRef.current, props.aircraft, props.clockSkew, Date.now());
+      }
 
       if (props.zoomToken && props.zoomToken.n !== state.zoomSeen) {
         state.zoomSeen = props.zoomToken.n;
@@ -346,31 +356,35 @@ export function AirportMap({
         state.paused = true;
       }
 
-      const poses = new Map<string, { x: number; y: number; heading: number; plane: LiveAircraft }>();
-      for (const plane of props.aircraft) {
-        const pose = poseAt(tracksRef.current.get(plane.hex), now);
-        if (pose) poses.set(plane.hex, { ...pose, plane });
+      const wall = Date.now();
+      const poses = new Map<string, { pose: Pose; plane: LiveAircraft; fade: number; track: Track }>();
+      for (const [hex, track] of tracksRef.current) {
+        const pose = advance(track, wall);
+        if (!pose) continue;
+        const quiet = wall - track.lastSeen;
+        const parked = track.plane.onGround && track.plane.gsKt < 2;
+        const fade = parked ? (quiet > 30_000 ? 0.82 : 1) : Math.max(0, Math.min(1, 1 - (quiet - 8000) / 17_000));
+        if (fade <= 0) continue;
+        poses.set(hex, { pose, plane: track.plane, fade, track });
       }
+      const live = [...poses.values()].filter((item) => wall - item.track.lastSeen < 10_000).map((item) => item.plane);
 
       let followPlane: LiveAircraft | null = null;
       if (props.tv && !state.paused) {
         if (!state.followHex || now > state.followUntil || !poses.has(state.followHex)) {
-          const next = chooseFollow(props.aircraft, state.followHex);
+          const next = chooseFollow(live, state.followHex);
           state.followHex = next;
           state.followUntil = now + 42_000;
         }
-        followPlane = props.aircraft.find((plane) => plane.hex === state.followHex) ?? null;
+        followPlane = state.followHex ? (poses.get(state.followHex)?.plane ?? null) : null;
       }
-      const flyPlane =
-        now < state.flyUntil && props.selectedHex
-          ? props.aircraft.find((plane) => plane.hex === props.selectedHex) ?? null
-          : null;
+      const flyPlane = now < state.flyUntil && props.selectedHex ? (poses.get(props.selectedHex)?.plane ?? null) : null;
       const focus = flyPlane ?? followPlane;
       if (focus) {
-        const pose = poses.get(focus.hex);
-        if (pose) {
+        const item = poses.get(focus.hex);
+        if (item) {
           const snap = reduced || (now >= state.flyUntil && !followPlane);
-          easeCamera(camRef.current, focus, pose, snap ? 1 : 0.07);
+          easeCamera(camRef.current, focus, item.pose, snap ? 1 : 0.07);
         }
       }
 
@@ -391,6 +405,7 @@ export function AirportMap({
         props.lighting,
         props.closedRef ?? "",
         props.favored,
+        props.mapStyle,
         Math.round(w),
         Math.round(h),
       ].join("|");
@@ -402,6 +417,8 @@ export function AirportMap({
           cam: camRef.current,
           width: w,
           height: h,
+          dpr,
+          style: props.mapStyle,
           lighting: props.lighting,
           closedRef: props.closedRef,
           favored: props.favored,
@@ -412,67 +429,122 @@ export function AirportMap({
       liveCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       liveCtx.clearRect(0, 0, w, h);
       const night = props.lighting === "night";
+      const cam = camRef.current;
+      const trails = trailsRef.current;
+      for (const [hex, item] of poses) {
+        if (item.plane.onGround) {
+          trails.delete(hex);
+          continue;
+        }
+        let trail = trails.get(hex);
+        if (!trail) {
+          trail = { t: 0, points: [] };
+          trails.set(hex, trail);
+        }
+        if (wall - trail.t > 1500) {
+          trail.t = wall;
+          trail.points.push([item.pose.x, item.pose.y]);
+          if (trail.points.length > 40) trail.points.shift();
+        }
+        const points = [...trail.points, [item.pose.x, item.pose.y] as [number, number]];
+        const tag = props.tags[hex];
+        const color =
+          tag?.kind === "arr"
+            ? night ? "rgba(111, 211, 196, 0.5)" : "rgba(15, 125, 110, 0.45)"
+            : tag?.kind === "dep"
+              ? night ? "rgba(244, 185, 104, 0.5)" : "rgba(180, 96, 15, 0.45)"
+              : night ? "rgba(240, 236, 228, 0.3)" : "rgba(255, 255, 255, 0.45)";
+        drawPath(liveCtx, points, cam, w, h, color, false);
+      }
+      for (const hex of trails.keys()) if (!poses.has(hex)) trails.delete(hex);
+
+      const selectedItem = props.selectedHex ? poses.get(props.selectedHex) : undefined;
+      if (selectedItem) {
+        const ahead = projectAhead(selectedItem.track, selectedItem.pose, selectedItem.plane.onGround ? 20 : 45, 8);
+        if (ahead.length) {
+          drawPath(
+            liveCtx,
+            [[selectedItem.pose.x, selectedItem.pose.y], ...ahead],
+            cam,
+            w,
+            h,
+            night ? "rgba(255, 228, 170, 0.9)" : "rgba(255, 252, 244, 0.95)",
+            true,
+          );
+        }
+      }
+
+      const ordered = [...poses.values()].sort((a, b) => a.pose.alt - b.pose.alt);
       const drawn: {
         plane: LiveAircraft;
         lx: number;
         ly: number;
-        label: string;
         selected: boolean;
         hovered: boolean;
         span: number;
+        alt: number;
       }[] = [];
       const screenPoses = new Map<string, { sx: number; sy: number; span: number; x: number; y: number }>();
-      for (const item of poses.values()) {
-        if (item.plane.gsKt >= 4 && !item.plane.onGround) {
-          drawPrediction(liveCtx, item.plane, item, camRef.current, w, h, night);
-        } else if (item.plane.onGround && item.plane.gsKt >= 4) {
-          drawPrediction(liveCtx, item.plane, item, camRef.current, w, h, night);
-        }
+      for (const item of ordered) {
         const mark = drawAircraft({
           ctx: liveCtx,
           plane: item.plane,
-          pose: item,
-          cam: camRef.current,
+          pose: item.pose,
+          cam,
           width: w,
           height: h,
           selected: item.plane.hex === props.selectedHex,
           hovered: item.plane.hex === hoverRef.current,
           night,
           time: now,
+          fade: item.fade,
         });
         if (!mark) continue;
-        screenPoses.set(item.plane.hex, {
-          sx: mark.sx,
-          sy: mark.sy,
-          span: mark.span,
-          x: item.x,
-          y: item.y,
-        });
+        screenPoses.set(item.plane.hex, { sx: mark.sx, sy: mark.sy, span: mark.span, x: item.pose.x, y: item.pose.y });
         drawn.push({
           plane: item.plane,
           lx: mark.lx,
           ly: mark.ly,
-          label: mark.label,
           selected: item.plane.hex === props.selectedHex,
           hovered: item.plane.hex === hoverRef.current,
           span: mark.span,
+          alt: item.pose.alt,
         });
       }
       posesRef.current = screenPoses;
-      drawn.sort((a, b) => Number(b.selected) - Number(a.selected) || Number(b.hovered) - Number(a.hovered));
+      drawn.sort(
+        (a, b) =>
+          Number(b.selected) - Number(a.selected) ||
+          Number(b.hovered) - Number(a.hovered) ||
+          Number(!!props.tags[b.plane.hex]) - Number(!!props.tags[a.plane.hex]) ||
+          b.span - a.span,
+      );
       const boxes: { x: number; y: number; w: number; h: number }[] = [];
       for (const item of drawn) {
+        const tag = props.tags[item.plane.hex] ?? null;
+        const moving = item.plane.gsKt >= 3 || !item.plane.onGround;
         const wanted =
           item.selected ||
           item.hovered ||
-          item.span >= 22 ||
-          (camRef.current.mpp < 8 && item.plane.distanceNm < 6);
-        if (!wanted || !item.label) continue;
-        const widthGuess = item.label.length * 7.2 + 8;
-        const box = { x: item.lx - widthGuess / 2, y: item.ly - 8, w: widthGuess, h: 16 };
-        if (!item.selected && boxes.some((other) => overlaps(box, other))) continue;
-        const measured = drawLabel(liveCtx, item.label, item.lx, item.ly, props.font, night);
-        boxes.push({ x: item.lx - measured / 2, y: item.ly - 8, w: measured, h: 16 });
+          (cam.mpp < 2.2) ||
+          (cam.mpp < 14 && moving) ||
+          (!!tag && moving && cam.mpp < 40);
+        if (!wanted) continue;
+        const title = tag?.flight ? flightTitle(tag.flight) || tag.flight : flightTitle(item.plane.callsign) || item.plane.registration || item.plane.typeCode;
+        if (!title) continue;
+        const guess = title.length * 7 + (tag ? 58 : 14);
+        const box = { x: item.lx - guess / 2, y: item.ly - 10, w: guess, h: 20 };
+        if (!item.selected && !item.hovered && boxes.some((other) => overlaps(box, other))) continue;
+        const size = drawTag(liveCtx, {
+          title,
+          tag,
+          x: item.lx,
+          y: item.ly,
+          font: props.font,
+          night,
+          strong: item.selected,
+        });
+        boxes.push({ x: item.lx - size.w / 2, y: item.ly - size.h / 2, w: size.w, h: size.h });
       }
 
       drawWindsock(liveCtx, camRef.current, w, h, sockRef.current, props.windDir, props.lighting, now, reduced);
@@ -484,6 +556,7 @@ export function AirportMap({
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      stopTiles();
       liveCanvas.removeEventListener("pointerdown", onPointerDown);
       liveCanvas.removeEventListener("pointermove", onPointerMove);
       liveCanvas.removeEventListener("pointerup", onPointerUp);
@@ -503,72 +576,6 @@ export function AirportMap({
       />
     </div>
   );
-}
-
-function ingest(
-  tracks: Map<string, Track>,
-  aircraft: LiveAircraft[],
-  fetchedAt: number,
-  state: { seenFetch: number },
-) {
-  if (!fetchedAt || fetchedAt === state.seenFetch) {
-    // still publish screen poses below; ingest once per payload
-  } else {
-    state.seenFetch = fetchedAt;
-    const seen = new Set<string>();
-    for (const plane of aircraft) {
-      seen.add(plane.hex);
-      const snapped = plane.onGround
-        ? snapGround(plane.x, plane.y, plane.heading, plane.gsKt)
-        : { x: plane.x, y: plane.y };
-      const track = tracks.get(plane.hex) ?? { fixes: [] };
-      const fix: Fix = {
-        t: fetchedAt,
-        x: snapped.x,
-        y: snapped.y,
-        heading: plane.heading,
-        gs: plane.gsKt,
-        onGround: plane.onGround,
-      };
-      if (!track.fixes.some((item) => item.t === fetchedAt)) track.fixes.push(fix);
-      track.fixes = track.fixes.filter((item) => fetchedAt - item.t < 90_000).slice(-14);
-      tracks.set(plane.hex, track);
-    }
-    for (const hex of tracks.keys()) {
-      if (!seen.has(hex)) tracks.delete(hex);
-    }
-  }
-}
-
-function poseAt(track: Track | undefined, now: number) {
-  if (!track || track.fixes.length === 0) return null;
-  const fixes = track.fixes;
-  const t = now - 4500;
-  const first = fixes[0];
-  const last = fixes[fixes.length - 1];
-  if (t <= first.t) return { x: first.x, y: first.y, heading: first.heading };
-  if (t >= last.t) {
-    const cap = last.onGround ? 3 : 8;
-    const extra = last.onGround && last.gs < 3 ? 0 : Math.min(cap, (t - last.t) / 1000);
-    const speed = last.gs * 0.514444;
-    const h = (last.heading * Math.PI) / 180;
-    return {
-      x: last.x + Math.sin(h) * speed * extra,
-      y: last.y + Math.cos(h) * speed * extra,
-      heading: last.heading,
-    };
-  }
-  let index = 1;
-  while (index < fixes.length && fixes[index].t < t) index += 1;
-  const b = fixes[Math.min(index, fixes.length - 1)];
-  const a = fixes[Math.max(0, index - 1)];
-  const span = b.t - a.t;
-  const u = span > 0 ? (t - a.t) / span : 1;
-  return {
-    x: a.x + (b.x - a.x) * u,
-    y: a.y + (b.y - a.y) * u,
-    heading: lerpAngle(a.heading, b.heading, u),
-  };
 }
 
 function chooseFollow(aircraft: LiveAircraft[], previous: string | null) {
@@ -601,12 +608,12 @@ function easeCamera(
   pose: { x: number; y: number; heading: number },
   factor: number,
 ) {
-  const ahead = plane.onGround ? 280 : (plane.altitudeFt ?? 0) > 8000 ? 0 : 700;
+  const alt = plane.altitudeFt ?? 0;
+  const ahead = plane.onGround ? Math.min(60, plane.gsKt * 3) : alt > 8000 ? 0 : 400;
   const h = (pose.heading * Math.PI) / 180;
   const cx = pose.x + Math.sin(h) * ahead;
   const cy = pose.y + Math.cos(h) * ahead;
-  const mpp =
-    plane.onGround ? 4.4 : (plane.altitudeFt ?? 0) > 12_000 ? 26 : (plane.altitudeFt ?? 0) > 5000 ? 14 : 8;
+  const mpp = plane.onGround ? (plane.gsKt > 40 ? 2.6 : 1.3) : alt > 12_000 ? 24 : alt > 5000 ? 12 : alt > 1500 ? 6 : 3.4;
   cam.cx += (cx - cam.cx) * factor;
   cam.cy += (cy - cam.cy) * factor;
   cam.mpp += (mpp - cam.mpp) * factor;

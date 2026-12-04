@@ -4,6 +4,12 @@ import { toMeters } from "@/lib/geo";
 
 type RawAircraft = Record<string, unknown>;
 
+export function feedClock(payload: unknown) {
+  const now = asNumber(asRecord(payload)?.now);
+  if (now == null) return Date.now();
+  return now < 1e11 ? Math.round(now * 1000) : Math.round(now);
+}
+
 export function normalizeFeed(payload: unknown): LiveAircraft[] {
   const record = asRecord(payload);
   const list = Array.isArray(record?.aircraft)
@@ -11,15 +17,16 @@ export function normalizeFeed(payload: unknown): LiveAircraft[] {
     : Array.isArray(record?.ac)
       ? record.ac
       : [];
+  const clock = feedClock(payload);
   const out: LiveAircraft[] = [];
   for (const item of list) {
-    const plane = normalizeOne(item);
+    const plane = normalizeOne(item, clock);
     if (plane) out.push(plane);
   }
   return out;
 }
 
-function normalizeOne(value: unknown): LiveAircraft | null {
+function normalizeOne(value: unknown, clock: number): LiveAircraft | null {
   const raw = asRecord(value);
   if (!raw) return null;
   const lat = asNumber(raw.lat);
@@ -81,6 +88,8 @@ function normalizeOne(value: unknown): LiveAircraft | null {
     y,
     distanceNm: Math.hypot(x, y) / 1852,
     seenPosSec: seen,
+    posAt: clock - Math.round((seen ?? 0) * 1000),
+    trackDeg: track,
   };
 }
 

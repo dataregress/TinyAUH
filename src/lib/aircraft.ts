@@ -31,6 +31,9 @@ export type LiveAircraft = {
   y: number;
   distanceNm: number;
   seenPosSec: number | null;
+  /** Feed-clock time (ms) of the position fix. */
+  posAt: number;
+  trackDeg: number | null;
 };
 
 const TYPES: Record<string, { name: string; span: number }> = {
@@ -145,10 +148,11 @@ export function isTurboprop(typeCode: string) {
   return TURBOPROPS.has(typeCode);
 }
 
+/** True scale when zoomed in, with a floor so traffic stays visible from afar. */
 export function planePixels(spanMeters: number, metersPerPixel: number) {
-  const raw = (spanMeters / metersPerPixel) * 4.2;
-  const floor = metersPerPixel > 30 ? 8 : metersPerPixel > 12 ? 13 : 18;
-  return Math.min(96, Math.max(floor, raw));
+  const raw = spanMeters / metersPerPixel;
+  const floor = metersPerPixel > 30 ? 11 : metersPerPixel > 12 ? 14 : 16;
+  return Math.max(floor * (spanMeters / 60) ** 0.35, raw);
 }
 
 export function phaseOf(input: {

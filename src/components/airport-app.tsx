@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BookMarked, CloudSun, Info, Minus, Plus, ScanSearch } from "lucide-react";
+import { BookMarked, CloudSun, Info, Layers, Minus, PlaneTakeoff, Plus, ScanSearch } from "lucide-react";
 import airport from "@/data/airport.json";
 import { AirportMap, type FollowState } from "@/components/map/airport-map";
+import type { Tag } from "@/components/map/draw-aircraft";
+import type { MapStyle } from "@/components/map/draw-field";
+import { FlightBoard } from "@/components/flight-board";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,10 +41,11 @@ import {
   rememberFound,
   type Spotted,
 } from "@/lib/storage";
-import type { FlightRoute } from "@/app/api/flight/route";
+import type { BoardPayload } from "@/app/api/board/route";
+import type { FlightRoute } from "@/lib/routes";
 import type { WeatherPayload } from "@/app/api/weather/route";
 
-type Panel = "weather" | "airport" | "collection" | "sources" | null;
+type Panel = "weather" | "airport" | "collection" | "sources" | "flights" | null;
 type Zoom = { kind: "in" | "out" | "fit"; n: number };
 
 const COVER: Record<string, string> = {
@@ -58,7 +62,12 @@ const COVER: Record<string, string> = {
 
 export function AirportApp({ fontFamily }: { fontFamily: string }) {
   const [aircraft, setAircraft] = useState<LiveAircraft[]>([]);
-  const [fetchedAt, setFetchedAt] = useState(0);
+  const [feedSeq, setFeedSeq] = useState(0);
+  const [clockSkew, setClockSkew] = useState(0);
+  const [board, setBoard] = useState<BoardPayload | null>(null);
+  const [boardState, setBoardState] = useState<"loading" | "ready" | "error">("loading");
+  const [showBoard, setShowBoard] = useState(true);
+  const [mapStyle, setMapStyle] = useState<MapStyle>("aerial");
   const [source, setSource] = useState<string | null>(null);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
@@ -92,6 +101,13 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
   const maintenance = clock ? maintenanceLabel(clock) : null;
   const selectedPlane = aircraft.find((plane) => plane.hex === selected) ?? null;
   const places = airport.eggs.length + 1;
+  const boardRows = useMemo(() => [...(board?.arrivals ?? []), ...(board?.departures ?? [])], [board]);
+  const tags = useMemo(() => {
+    const out: Record<string, Tag> = {};
+    for (const row of boardRows) out[row.hex] = { kind: row.kind, code: row.other?.iata ?? null, flight: row.flight };
+    return out;
+  }, [boardRows]);
+  const selectedRow = boardRows.find((row) => row.hex === selected) ?? null;
 
   useEffect(() => {
     const restore = window.setTimeout(() => {
@@ -112,33 +128,70 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
 
   useEffect(() => {
     let stop = false;
+    let timer = 0;
+    const skews: number[] = [];
     const pull = async () => {
+      const started = Date.now();
       try {
         const response = await fetch("/api/traffic", { cache: "no-store" });
         const payload = (await response.json()) as {
           aircraft: LiveAircraft[];
-          fetchedAt: number;
+          serverNow?: number;
           source: string | null;
           stale: boolean;
           error: string | null;
         };
         if (stop) return;
+        const received = Date.now();
+        if (payload.serverNow) {
+          skews.push(received - payload.serverNow - Math.min(400, (received - started) / 2));
+          if (skews.length > 12) skews.shift();
+          setClockSkew(Math.min(...skews));
+        }
         const nextAircraft = payload.aircraft ?? [];
         setAircraft(nextAircraft);
-        setFetchedAt(payload.fetchedAt ?? Date.now());
+        setFeedSeq((value) => value + 1);
         setSource(payload.source);
         setStale(Boolean(payload.stale));
         setFeedError(response.ok ? null : payload.error);
-        setCollection(rememberAircraft(nextAircraft, Date.now()));
+        setCollection(rememberAircraft(nextAircraft, received));
       } catch {
         if (!stop) setFeedError("The aircraft feed is not reachable.");
+      } finally {
+        if (!stop) {
+          const hidden = document.visibilityState === "hidden";
+          timer = window.setTimeout(() => void pull(), Math.max(400, (hidden ? 15_000 : 2000) - (Date.now() - started)));
+        }
       }
     };
     void pull();
-    const timer = window.setInterval(() => void pull(), 6000);
     return () => {
       stop = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    let stop = false;
+    let timer = 0;
+    const pull = async () => {
+      try {
+        const response = await fetch("/api/board", { cache: "no-store" });
+        const payload = (await response.json()) as BoardPayload;
+        if (stop) return;
+        setBoard(payload);
+        setBoardState(response.ok ? "ready" : "error");
+        timer = window.setTimeout(() => void pull(), payload.pendingLookups > 0 ? 6000 : 15_000);
+      } catch {
+        if (stop) return;
+        setBoardState("error");
+        timer = window.setTimeout(() => void pull(), 20_000);
+      }
+    };
+    void pull();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -221,14 +274,14 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
     return aircraft
       .filter((plane) => {
         const livery = liveryFor(plane.callsign);
-        const hay = [plane.callsign, plane.registration, plane.hex, plane.typeCode, livery.name, livery.short, flightTitle(plane.callsign)]
+        const hay = [plane.callsign, plane.registration, plane.hex, plane.typeCode, livery.name, livery.short, flightTitle(plane.callsign), tags[plane.hex]?.flight ?? "", tags[plane.hex]?.code ?? ""]
           .join(" ")
           .toUpperCase()
           .replace(/\s+/g, "");
         return hay.includes(needle);
       })
       .slice(0, 8);
-  }, [aircraft, query]);
+  }, [aircraft, query, tags]);
 
   const phase = selectedPlane ? phaseOf(selectedPlane) : null;
   const alert = emergencyLabel(selectedPlane?.emergency ?? null);
@@ -242,11 +295,33 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
     setQuery("");
   }
 
+  function pickFromBoard(hex: string) {
+    const row = boardRows.find((item) => item.hex === hex);
+    if (panel === "flights") setPanel(null);
+    if (aircraft.some((plane) => plane.hex === hex)) {
+      choose(hex);
+      return;
+    }
+    if (!row) return;
+    const name = flightTitle(row.flight) || row.flight;
+    setToast({
+      id: "board",
+      title: `${name} is ${Math.round(row.distanceNm)} nm out`,
+      body:
+        row.kind === "arr"
+          ? `It joins the model once it is within 40 nm${row.etaMin ? `, about ${Math.max(1, row.etaMin - Math.round(40 / 4.5))} minutes from now` : ""}.`
+          : "It has left the model's 40 nm circle on its way out.",
+    });
+  }
+
   return (
     <main className="relative h-dvh overflow-hidden bg-[#e4d0aa] text-foreground dark:bg-[#17140f]">
       <AirportMap
         aircraft={aircraft}
-        fetchedAt={fetchedAt}
+        feedSeq={feedSeq}
+        clockSkew={clockSkew}
+        tags={tags}
+        mapStyle={mapStyle}
         font={fontFamily}
         lighting={lighting}
         favored={favored}
@@ -316,6 +391,17 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
             )}
           </div>
           <div className="flex items-center gap-1 overflow-x-auto">
+            <Button
+              variant={showBoard ? "secondary" : "outline"}
+              size="sm"
+              onClick={() => {
+                if (window.matchMedia("(min-width: 1024px)").matches) setShowBoard((value) => !value);
+                else setPanel("flights");
+              }}
+            >
+              <PlaneTakeoff />
+              Flights
+            </Button>
             <Button variant={tv ? "default" : "outline"} size="sm" onClick={() => setTv((value) => !value)}>
               {tv ? "Following" : "TV"}
             </Button>
@@ -371,6 +457,16 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         <Button
           size="icon"
           variant="outline"
+          className="bg-popover/90 backdrop-blur-md"
+          aria-label={mapStyle === "aerial" ? "Switch to the drawn model" : "Switch to aerial imagery"}
+          title={mapStyle === "aerial" ? "Drawn model" : "Aerial imagery"}
+          onClick={() => setMapStyle((value) => (value === "aerial" ? "model" : "aerial"))}
+        >
+          <Layers />
+        </Button>
+        <Button
+          size="icon"
+          variant="outline"
           className="bg-popover/90 text-[10px] backdrop-blur-md"
           aria-label="Cycle daylight"
           onClick={() =>
@@ -384,8 +480,14 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         </Button>
       </div>
 
+      {showBoard && (
+        <aside className="pointer-events-auto absolute top-[5.5rem] left-4 z-20 hidden w-[23rem] rounded-2xl bg-popover/92 p-2 shadow-[0_12px_40px_rgba(30,20,10,0.22)] ring-1 ring-foreground/10 backdrop-blur-md lg:block">
+          <FlightBoard board={board} state={boardState} now={now} onPick={pickFromBoard} selectedHex={selected} />
+        </aside>
+      )}
+
       {selectedPlane && phase && (
-        <article className="pointer-events-auto absolute inset-x-3 bottom-8 z-30 max-h-[46dvh] overflow-auto rounded-2xl bg-popover/94 p-4 shadow-[0_16px_50px_rgba(40,28,16,0.2)] ring-1 ring-foreground/10 backdrop-blur-md sm:inset-x-auto sm:right-auto sm:bottom-10 sm:left-4 sm:w-[22rem]">
+        <article className="pointer-events-auto absolute inset-x-3 bottom-8 z-30 max-h-[46dvh] overflow-auto rounded-2xl bg-popover/94 p-4 shadow-[0_16px_50px_rgba(40,28,16,0.2)] ring-1 ring-foreground/10 backdrop-blur-md sm:inset-x-auto sm:right-auto sm:bottom-10 sm:left-4 sm:w-[22rem] lg:right-16 lg:left-auto">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-[0.68rem] tracking-[0.16em] text-muted-foreground uppercase">
@@ -401,6 +503,14 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
             </div>
           </div>
           {typeLine(selectedPlane) && <p className="mt-2 text-sm">{typeLine(selectedPlane)}</p>}
+          {selectedRow && (
+            <p className="mt-2 flex items-center gap-2 text-sm">
+              <Badge variant="outline" className={selectedRow.kind === "arr" ? "border-teal-600/40 text-teal-700 dark:text-teal-300" : "border-amber-600/40 text-amber-700 dark:text-amber-300"}>
+                {selectedRow.kind === "arr" ? "Arrival" : "Departure"}
+              </Badge>
+              <span>{selectedRow.status}</span>
+            </p>
+          )}
           {route?.origin && route.destination && (
             <p className="mt-2 text-sm">
               Scheduled {route.origin.city} {route.origin.iata} to {route.destination.city} {route.destination.iata}
@@ -439,7 +549,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
           )}
           {selectedPlane.onGround && (
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-              Ground positions wander. The dotted line is only where the nose is pointing, not a taxi clearance.
+              Ground positions come from the aircraft&apos;s own transponder every second or two. The dotted line is where it is heading, not a taxi clearance.
             </p>
           )}
         </article>
@@ -448,7 +558,9 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
       {toast && (
         <div className="pointer-events-none absolute inset-x-3 bottom-24 z-40 sm:inset-x-auto sm:left-4 sm:w-[22rem]">
           <div className="rounded-2xl bg-popover/95 p-3 shadow-lg ring-1 ring-foreground/10">
-            <p className="text-[0.68rem] tracking-[0.14em] text-muted-foreground uppercase">Found on the field</p>
+            <p className="text-[0.68rem] tracking-[0.14em] text-muted-foreground uppercase">
+              {toast.id === "board" ? "Beyond the model" : "Found on the field"}
+            </p>
             <p className="font-display text-xl leading-tight">{toast.title}</p>
             <p className="mt-1 text-sm leading-relaxed">{toast.body}</p>
           </div>
@@ -473,7 +585,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
 
       <p className="pointer-events-auto absolute inset-x-0 bottom-1 z-20 text-center text-[10px] text-muted-foreground">
         <button type="button" className="underline-offset-2 hover:underline" onClick={() => setPanel("sources")}>
-          {source ? `Aircraft ${source}` : "Aircraft feed"} · Map © OpenStreetMap · Weather AWC
+          {source ? `Aircraft ${source}` : "Aircraft feed"} · Imagery Esri, Maxar, Earthstar Geographics · Map © OpenStreetMap · Weather AWC
         </button>
       </p>
 
@@ -551,18 +663,29 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
               )}
             </>
           )}
+          {panel === "flights" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Arrivals and departures</DialogTitle>
+                <DialogDescription>Live from ADS-B, matched to scheduled routes. Tap a flight to find it.</DialogDescription>
+              </DialogHeader>
+              <FlightBoard board={board} state={boardState} now={now} onPick={pickFromBoard} selectedHex={selected} />
+            </>
+          )}
           {panel === "sources" && (
             <>
               <DialogHeader>
                 <DialogTitle>Sources</DialogTitle>
                 <DialogDescription>
-                  A small live model of Abu Dhabi&apos;s airport. Positions run a few seconds behind the sky.
+                  A small live model of Abu Dhabi&apos;s airport. Positions refresh every two seconds and are smoothed between fixes.
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-2 text-sm leading-relaxed text-muted-foreground">
                 <p>Aircraft positions from {source ?? "public ADS-B feeds"} (adsb.fi, with adsb.lol as fallback).</p>
                 <p>Scheduled routes from adsbdb. They are airline schedules, not the clearance the crew was given.</p>
                 <p>Weather from the Aviation Weather Center METAR and TAF for OMAA.</p>
+                <p>Aerial imagery © Esri, Maxar, Earthstar Geographics and the GIS user community. Parked aircraft baked into the photo are from the day it was taken; the live ones carry flight tags.</p>
+                <p>Arrivals and departures come from aircraft within 200 nm whose scheduled route starts or ends at AUH.</p>
                 <p>Map geometry © OpenStreetMap contributors, ODbL. Runway facts from the UAE GCAA AIP.</p>
                 <p>Not affiliated with Abu Dhabi Airports or Etihad Airways. {found.length} of {places} places found.</p>
               </div>

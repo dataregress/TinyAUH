@@ -48,7 +48,7 @@ export function snapGround(x: number, y: number, heading: number, knots: number)
   if (knots < 3 || knots > 160) return { x, y };
   let best: { x: number; y: number; score: number } | null = null;
   for (const seg of pavement()) {
-    const limit = seg.kind === "runway" ? 75 : 48;
+    const limit = seg.kind === "runway" ? 45 : 28;
     const align = Math.min(
       angleDiff(heading, seg.heading),
       angleDiff(heading, (seg.heading + 180) % 360),
