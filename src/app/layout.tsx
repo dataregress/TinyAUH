@@ -3,7 +3,7 @@ import { fraunces, outfit } from "@/lib/fonts";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Tiny AUH",
+  title: "TinyAUH",
   description:
     "A small live model of Zayed International Airport in Abu Dhabi. Real aircraft, no air traffic control audio.",
 };
