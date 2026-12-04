@@ -1,0 +1,630 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BookMarked, CloudSun, Info, Minus, Plus, ScanSearch } from "lucide-react";
+import airport from "@/data/airport.json";
+import { AirportMap, type FollowState } from "@/components/map/airport-map";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import { emergencyLabel, phaseOf, type LiveAircraft } from "@/lib/aircraft";
+import { flightTitle, liveryFor } from "@/lib/airlines";
+import {
+  ago,
+  formatAltitude,
+  formatDistanceNm,
+  formatGst,
+  formatGstDateTime,
+  formatSpeed,
+  formatVertical,
+} from "@/lib/format";
+import { lightingAt, type Lighting } from "@/lib/lighting";
+import { closedRunway, favoredDirection, maintenanceLabel, type Favored } from "@/lib/runways";
+import {
+  dismissHint,
+  hintDismissed,
+  loadCollection,
+  loadFound,
+  rememberAircraft,
+  rememberFound,
+  type Spotted,
+} from "@/lib/storage";
+import type { FlightRoute } from "@/app/api/flight/route";
+import type { WeatherPayload } from "@/app/api/weather/route";
+
+type Panel = "weather" | "airport" | "collection" | "sources" | null;
+type Zoom = { kind: "in" | "out" | "fit"; n: number };
+
+const COVER: Record<string, string> = {
+  SKC: "Clear",
+  CLR: "Clear",
+  NCD: "No cloud",
+  NSC: "No significant cloud",
+  FEW: "Few",
+  SCT: "Scattered",
+  BKN: "Broken",
+  OVC: "Overcast",
+  VV: "Vertical visibility",
+};
+
+export function AirportApp({ fontFamily }: { fontFamily: string }) {
+  const [aircraft, setAircraft] = useState<LiveAircraft[]>([]);
+  const [fetchedAt, setFetchedAt] = useState(0);
+  const [source, setSource] = useState<string | null>(null);
+  const [feedError, setFeedError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const [weather, setWeather] = useState<WeatherPayload | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [panel, setPanel] = useState<Panel>(null);
+  const [tv, setTv] = useState(false);
+  const [follow, setFollow] = useState<FollowState>({ hex: null, paused: false });
+  const [flyToken, setFlyToken] = useState(0);
+  const [resumeToken, setResumeToken] = useState(0);
+  const [zoom, setZoom] = useState<Zoom | null>(null);
+  const [now, setNow] = useState<number | null>(null);
+  const [override, setOverride] = useState<Lighting | null>(null);
+  const [collection, setCollection] = useState<Spotted[]>([]);
+  const [found, setFound] = useState<string[]>([]);
+  const [toast, setToast] = useState<{ id: string; title: string; body: string } | null>(null);
+  const [showHint, setShowHint] = useState(false);
+  const [routeEntry, setRouteEntry] = useState<{
+    callsign: string;
+    route: FlightRoute | null;
+    state: "loading" | "done";
+  } | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const routeCache = useRef(new Map<string, FlightRoute | null>());
+
+  const clock = now == null ? null : new Date(now);
+  const lighting = override ?? (clock ? lightingAt(clock, airport.arp.lat, airport.arp.lon) : "day");
+  const favored: Favored = favoredDirection(weather?.windDir ?? null, weather?.windSpeed ?? null);
+  const closed = clock ? closedRunway(clock) : null;
+  const maintenance = clock ? maintenanceLabel(clock) : null;
+  const selectedPlane = aircraft.find((plane) => plane.hex === selected) ?? null;
+  const places = airport.eggs.length + 1;
+
+  useEffect(() => {
+    const restore = window.setTimeout(() => {
+      setFound(loadFound());
+      setShowHint(!hintDismissed());
+      setCollection(loadCollection());
+    }, 0);
+    const clock = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => {
+      window.clearTimeout(restore);
+      window.clearInterval(clock);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", lighting === "night");
+  }, [lighting]);
+
+  useEffect(() => {
+    let stop = false;
+    const pull = async () => {
+      try {
+        const response = await fetch("/api/traffic", { cache: "no-store" });
+        const payload = (await response.json()) as {
+          aircraft: LiveAircraft[];
+          fetchedAt: number;
+          source: string | null;
+          stale: boolean;
+          error: string | null;
+        };
+        if (stop) return;
+        const nextAircraft = payload.aircraft ?? [];
+        setAircraft(nextAircraft);
+        setFetchedAt(payload.fetchedAt ?? Date.now());
+        setSource(payload.source);
+        setStale(Boolean(payload.stale));
+        setFeedError(response.ok ? null : payload.error);
+        setCollection(rememberAircraft(nextAircraft, Date.now()));
+      } catch {
+        if (!stop) setFeedError("The aircraft feed is not reachable.");
+      }
+    };
+    void pull();
+    const timer = window.setInterval(() => void pull(), 6000);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    let stop = false;
+    const pull = async () => {
+      try {
+        const response = await fetch("/api/weather", { cache: "no-store" });
+        const payload = (await response.json()) as WeatherPayload;
+        if (!stop) setWeather(payload);
+      } catch {
+        if (!stop) setWeather(null);
+      }
+    };
+    void pull();
+    const timer = window.setInterval(() => void pull(), 10 * 60 * 1000);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const callsign = selectedPlane?.callsign.replace(/\s+/g, "").toUpperCase() ?? "";
+    if (!/^[A-Z0-9]{3,8}$/.test(callsign)) return;
+    let stop = false;
+    const apply = (route: FlightRoute | null, state: "loading" | "done") => {
+      if (!stop) setRouteEntry({ callsign, route, state });
+    };
+    const cached = routeCache.current.get(callsign);
+    if (cached !== undefined) {
+      const cachedRoute = cached;
+      queueMicrotask(() => apply(cachedRoute, "done"));
+      return () => {
+        stop = true;
+      };
+    }
+    queueMicrotask(() => apply(null, "loading"));
+    void fetch(`/api/flight?callsign=${callsign}`, { cache: "no-store" })
+      .then((response) => response.json())
+      .then((payload: { route: FlightRoute | null }) => {
+        routeCache.current.set(callsign, payload.route);
+        apply(payload.route, "done");
+      })
+      .catch(() => apply(null, "done"));
+    return () => {
+      stop = true;
+    };
+  }, [selectedPlane?.callsign]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") {
+        if (event.key === "Escape") (event.target as HTMLElement).blur();
+        return;
+      }
+      if (event.key === "/") {
+        event.preventDefault();
+        searchRef.current?.focus();
+      } else if (event.key === "Escape") setSelected(null);
+      else if (event.key === "t" || event.key === "T") setTv((value) => !value);
+      else if (event.key === "+" || event.key === "=") setZoom({ kind: "in", n: Date.now() });
+      else if (event.key === "-" || event.key === "_") setZoom({ kind: "out", n: Date.now() });
+      else if (event.key === "0") setZoom({ kind: "fit", n: Date.now() });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 6400);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const matches = useMemo(() => {
+    const needle = query.trim().toUpperCase().replace(/\s+/g, "");
+    if (!needle) return [];
+    return aircraft
+      .filter((plane) => {
+        const livery = liveryFor(plane.callsign);
+        const hay = [plane.callsign, plane.registration, plane.hex, plane.typeCode, livery.name, livery.short, flightTitle(plane.callsign)]
+          .join(" ")
+          .toUpperCase()
+          .replace(/\s+/g, "");
+        return hay.includes(needle);
+      })
+      .slice(0, 8);
+  }, [aircraft, query]);
+
+  const phase = selectedPlane ? phaseOf(selectedPlane) : null;
+  const alert = emergencyLabel(selectedPlane?.emergency ?? null);
+  const activeCallsign = selectedPlane?.callsign.replace(/\s+/g, "").toUpperCase() ?? "";
+  const route = routeEntry?.callsign === activeCallsign ? routeEntry.route : null;
+  const routeState = routeEntry?.callsign === activeCallsign ? routeEntry.state : "idle";
+
+  function choose(hex: string) {
+    setSelected(hex);
+    setFlyToken((value) => value + 1);
+    setQuery("");
+  }
+
+  return (
+    <main className="relative h-dvh overflow-hidden bg-[#e4d0aa] text-foreground dark:bg-[#17140f]">
+      <AirportMap
+        aircraft={aircraft}
+        fetchedAt={fetchedAt}
+        font={fontFamily}
+        lighting={lighting}
+        favored={favored}
+        closedRef={closed}
+        windDir={weather?.windDir ?? null}
+        selectedHex={selected}
+        flyToken={flyToken}
+        zoomToken={zoom}
+        tv={tv}
+        resumeToken={resumeToken}
+        onSelect={(hex) => {
+          setSelected(hex);
+          if (hex) setFlyToken((value) => value + 1);
+        }}
+        onFollow={(state) => {
+          setFollow(state);
+          if (tv && state.hex) setSelected(state.hex);
+        }}
+        onEgg={(egg) => {
+          setFound(rememberFound(egg.id));
+          setToast(egg);
+        }}
+      />
+
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 p-3 sm:p-4">
+        <div className="pointer-events-auto flex flex-col gap-2 rounded-2xl bg-popover/92 p-2 shadow-[0_12px_40px_rgba(60,40,20,0.16)] ring-1 ring-foreground/10 backdrop-blur-md sm:flex-row sm:items-center">
+          <div className="px-2 pt-1 sm:pt-0">
+            <h1 className="font-display text-[1.65rem] leading-none tracking-tight">Tiny AUH</h1>
+            <p className="text-[0.65rem] tracking-[0.16em] text-muted-foreground uppercase">Zayed International</p>
+          </div>
+          <div className="relative min-w-0 flex-1">
+            <label className="sr-only" htmlFor="flight-search">
+              Search by flight, callsign, or registration
+            </label>
+            <Input
+              id="flight-search"
+              ref={searchRef}
+              value={query}
+              placeholder="Flight, callsign, or registration"
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && matches[0]) choose(matches[0].hex);
+              }}
+              autoComplete="off"
+            />
+            {query.trim() && (
+              <ul className="absolute top-[calc(100%+6px)] right-0 left-0 z-40 overflow-hidden rounded-xl bg-popover shadow-lg ring-1 ring-foreground/10">
+                {matches.length === 0 ? (
+                  <li className="px-3 py-2 text-sm text-muted-foreground">No aircraft matches that.</li>
+                ) : (
+                  matches.map((plane) => (
+                    <li key={plane.hex}>
+                      <button
+                        type="button"
+                        className="flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left hover:bg-muted"
+                        onClick={() => choose(plane.hex)}
+                      >
+                        <span className="font-medium">{flightTitle(plane.callsign) || plane.registration}</span>
+                        <span className="truncate text-xs text-muted-foreground">
+                          {plane.registration} · {plane.typeCode || plane.typeName} · {phaseOf(plane).label}
+                        </span>
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            )}
+          </div>
+          <div className="flex items-center gap-1 overflow-x-auto">
+            <Button variant={tv ? "default" : "outline"} size="sm" onClick={() => setTv((value) => !value)}>
+              {tv ? "Following" : "TV"}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setPanel("collection")}>
+              <BookMarked />
+              {collection.length}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setPanel("weather")}>
+              <CloudSun />
+              <span className="hidden sm:inline">Weather</span>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setPanel("airport")}>
+              <Info />
+              <span className="hidden sm:inline">Airport</span>
+            </Button>
+          </div>
+          <div className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground sm:flex-col sm:items-end">
+            <span className="inline-flex items-center gap-1.5">
+              <span className={`size-1.5 rounded-full ${feedError ? "bg-destructive" : stale ? "bg-amber-500" : "bg-emerald-600"}`} />
+              {feedError ? "Feed quiet" : stale ? "Delayed" : "Live"}
+            </span>
+            <span suppressHydrationWarning>{clock ? `${formatGst(clock)} GST` : "GST"}</span>
+          </div>
+        </div>
+        {tv && (
+          <div className="pointer-events-auto mx-auto mt-2 flex w-fit items-center gap-2 rounded-full bg-popover/92 px-3 py-1.5 text-sm shadow-md ring-1 ring-foreground/10 backdrop-blur-md">
+            <span>
+              {follow.paused
+                ? "Follow paused"
+                : follow.hex
+                  ? `Following ${titleOf(aircraft.find((plane) => plane.hex === follow.hex))}`
+                  : "Waiting for a flight worth following"}
+            </span>
+            {follow.paused && (
+              <Button size="xs" variant="secondary" onClick={() => setResumeToken((value) => value + 1)}>
+                Resume
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="pointer-events-auto absolute top-1/2 right-3 z-30 flex -translate-y-1/2 flex-col gap-1">
+        <Button size="icon" variant="outline" className="bg-popover/90 backdrop-blur-md" onClick={() => setZoom({ kind: "in", n: Date.now() })} aria-label="Zoom in">
+          <Plus />
+        </Button>
+        <Button size="icon" variant="outline" className="bg-popover/90 backdrop-blur-md" onClick={() => setZoom({ kind: "out", n: Date.now() })} aria-label="Zoom out">
+          <Minus />
+        </Button>
+        <Button size="icon" variant="outline" className="bg-popover/90 backdrop-blur-md" onClick={() => setZoom({ kind: "fit", n: Date.now() })} aria-label="Fit the airport">
+          <ScanSearch />
+        </Button>
+        <Button
+          size="icon"
+          variant="outline"
+          className="bg-popover/90 text-[10px] backdrop-blur-md"
+          aria-label="Cycle daylight"
+          onClick={() =>
+            setOverride((value) => {
+              const order: (Lighting | null)[] = [null, "day", "dusk", "night"];
+              return order[(order.indexOf(value) + 1) % order.length];
+            })
+          }
+        >
+          {override ? override.slice(0, 1).toUpperCase() : "A"}
+        </Button>
+      </div>
+
+      {selectedPlane && phase && (
+        <article className="pointer-events-auto absolute inset-x-3 bottom-8 z-30 max-h-[46dvh] overflow-auto rounded-2xl bg-popover/94 p-4 shadow-[0_16px_50px_rgba(40,28,16,0.2)] ring-1 ring-foreground/10 backdrop-blur-md sm:inset-x-auto sm:right-auto sm:bottom-10 sm:left-4 sm:w-[22rem]">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[0.68rem] tracking-[0.16em] text-muted-foreground uppercase">
+                {route?.airline || liveryFor(selectedPlane.callsign).name}
+              </p>
+              <h2 className="font-display text-3xl leading-none">{flightTitle(selectedPlane.callsign) || selectedPlane.registration || "Aircraft"}</h2>
+            </div>
+            <div className="flex flex-col items-end gap-1">
+              {selectedPlane.typeCode && <Badge variant="secondary">{selectedPlane.typeCode}</Badge>}
+              <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => setSelected(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+          {typeLine(selectedPlane) && <p className="mt-2 text-sm">{typeLine(selectedPlane)}</p>}
+          {route?.origin && route.destination && (
+            <p className="mt-2 text-sm">
+              Scheduled {route.origin.city} {route.origin.iata} to {route.destination.city} {route.destination.iata}
+            </p>
+          )}
+          {routeState === "loading" && <p className="mt-2 text-sm text-muted-foreground">Looking up the scheduled route…</p>}
+          <Separator className="my-3" />
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+            <div>
+              <dt className="text-muted-foreground">State</dt>
+              <dd className={alert ? "text-destructive" : undefined}>{alert ?? phase.label}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Speed</dt>
+              <dd>{formatSpeed(selectedPlane.gsKt)}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Altitude</dt>
+              <dd>{formatAltitude(selectedPlane.altitudeFt, selectedPlane.onGround)}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Vertical</dt>
+              <dd>{selectedPlane.onGround ? "On the ground" : formatVertical(selectedPlane.vertRateFpm)}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Heading</dt>
+              <dd>{selectedPlane.headingKnown ? `${Math.round(selectedPlane.heading)}°` : "Not reported"}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Distance</dt>
+              <dd>{formatDistanceNm(selectedPlane.distanceNm)}</dd>
+            </div>
+          </dl>
+          {selectedPlane.squawk && (
+            <p className="mt-3 text-xs text-muted-foreground">Squawk {selectedPlane.squawk}</p>
+          )}
+          {selectedPlane.onGround && (
+            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+              Ground positions wander. The dotted line is only where the nose is pointing, not a taxi clearance.
+            </p>
+          )}
+        </article>
+      )}
+
+      {toast && (
+        <div className="pointer-events-none absolute inset-x-3 bottom-24 z-40 sm:inset-x-auto sm:left-4 sm:w-[22rem]">
+          <div className="rounded-2xl bg-popover/95 p-3 shadow-lg ring-1 ring-foreground/10">
+            <p className="text-[0.68rem] tracking-[0.14em] text-muted-foreground uppercase">Found on the field</p>
+            <p className="font-display text-xl leading-tight">{toast.title}</p>
+            <p className="mt-1 text-sm leading-relaxed">{toast.body}</p>
+          </div>
+        </div>
+      )}
+
+      {showHint && !toast && !selectedPlane && (
+        <div className="pointer-events-auto absolute inset-x-3 bottom-8 z-20 flex items-start justify-between gap-3 rounded-2xl bg-popover/90 px-3 py-2 text-sm shadow-md ring-1 ring-foreground/10 sm:left-4 sm:w-[22rem]">
+          <p>Scroll or pinch to move around. Click an aircraft. A few buildings answer if you click them.</p>
+          <button
+            type="button"
+            className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
+            onClick={() => {
+              dismissHint();
+              setShowHint(false);
+            }}
+          >
+            Hide
+          </button>
+        </div>
+      )}
+
+      <p className="pointer-events-auto absolute inset-x-0 bottom-1 z-20 text-center text-[10px] text-muted-foreground">
+        <button type="button" className="underline-offset-2 hover:underline" onClick={() => setPanel("sources")}>
+          {source ? `Aircraft ${source}` : "Aircraft feed"} · Map © OpenStreetMap · Weather AWC
+        </button>
+      </p>
+
+      <p className="sr-only" aria-live="polite">
+        {aircraft.length} aircraft near Zayed International.
+        {selectedPlane && phase ? `${flightTitle(selectedPlane.callsign)} is ${phase.label}.` : ""}
+        {feedError ?? ""}
+      </p>
+
+      <Dialog open={panel !== null} onOpenChange={(open) => !open && setPanel(null)}>
+        <DialogContent className="sm:max-w-lg">
+          {panel === "weather" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Field weather</DialogTitle>
+                <DialogDescription>
+                  The latest METAR and TAF for OMAA. This is the observation, not a controller&apos;s ATIS.
+                </DialogDescription>
+              </DialogHeader>
+              <WeatherBody weather={weather} favored={favored} note={maintenance} />
+            </>
+          )}
+          {panel === "airport" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Zayed International</DialogTitle>
+                <DialogDescription>AUH · OMAA · 16.5 NM east of Abu Dhabi.</DialogDescription>
+              </DialogHeader>
+              <div className="space-y-3 text-sm leading-relaxed">
+                <p>
+                  Terminal A sits between the two runways. It opened on 31 October 2023 and replaced terminals 1, 2 and 3, which are still drawn to the south, closed.
+                </p>
+                <ul className="space-y-1 text-muted-foreground">
+                  <li>Elevation 83 ft. Reference point on the centreline of 13R/31L.</li>
+                  <li>13L/31R is 4,100 × 60 m. 13R/31L is 4,106 × 60 m.</li>
+                  <li>Magnetic variation about 2° east. Aerodrome code 4F.</li>
+                  <li>13R/31L maintenance: Tue, Thu, Sat, 15:30–18:30 GST.</li>
+                  <li>13L/31R maintenance: Mon, Wed, Fri, Sun, the same hours.</li>
+                </ul>
+                {maintenance && <p>{maintenance}</p>}
+                <p className="text-muted-foreground">
+                  There is no air traffic control audio in this model. Taxi routes are not clearances.
+                </p>
+              </div>
+            </>
+          )}
+          {panel === "collection" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Collection</DialogTitle>
+                <DialogDescription>
+                  Aircraft that passed near the field while this browser was open. Kept on this device.
+                </DialogDescription>
+              </DialogHeader>
+              {collection.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  The book is empty. Leave the model open and arriving aircraft will collect here.
+                </p>
+              ) : (
+                <ScrollArea className="h-[min(58dvh,26rem)] pr-3">
+                  <ul className="divide-y divide-border">
+                    {collection.map((item) => (
+                      <li key={item.hex} className="flex items-baseline justify-between gap-3 py-2 text-sm">
+                        <div>
+                          <p className="font-medium">{item.registration || item.callsign || item.hex}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {item.airline} · {item.typeName}
+                          </p>
+                        </div>
+                        <span className="shrink-0 text-xs text-muted-foreground">{now == null ? "" : ago(item.lastSeen, now)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </ScrollArea>
+              )}
+            </>
+          )}
+          {panel === "sources" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Sources</DialogTitle>
+                <DialogDescription>
+                  A small live model of Abu Dhabi&apos;s airport. Positions run a few seconds behind the sky.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-2 text-sm leading-relaxed text-muted-foreground">
+                <p>Aircraft positions from {source ?? "public ADS-B feeds"} (adsb.fi, with adsb.lol as fallback).</p>
+                <p>Scheduled routes from adsbdb. They are airline schedules, not the clearance the crew was given.</p>
+                <p>Weather from the Aviation Weather Center METAR and TAF for OMAA.</p>
+                <p>Map geometry © OpenStreetMap contributors, ODbL. Runway facts from the UAE GCAA AIP.</p>
+                <p>Not affiliated with Abu Dhabi Airports or Etihad Airways. {found.length} of {places} places found.</p>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </main>
+  );
+}
+
+function WeatherBody({
+  weather,
+  favored,
+  note,
+}: {
+  weather: WeatherPayload | null;
+  favored: Favored;
+  note: string | null;
+}) {
+  if (!weather || weather.error) {
+    return <p className="text-sm text-muted-foreground">Weather is not available right now.</p>;
+  }
+  const wind =
+    weather.windSpeed === 0
+      ? "Calm"
+      : `${weather.windDir ?? "—"}° at ${weather.windSpeed ?? "—"} kt${weather.windGust ? `, gust ${weather.windGust}` : ""}`;
+  const favoredText =
+    favored === "31" ? "Runway 31 is favored" : favored === "13" ? "Runway 13 is favored" : "Wind is light. Either direction.";
+  return (
+    <div className="space-y-3 text-sm">
+      <p>
+        {wind}. {favoredText}.
+      </p>
+      <p>
+        {weather.temperatureC ?? "—"}°C, dew point {weather.dewpointC ?? "—"}°C. Visibility {weather.visibility}. QNH{" "}
+        {weather.qnhHpa ?? "—"} hPa.
+        {weather.nosig ? " No significant change." : ""}
+      </p>
+      <p>
+        {weather.clouds.length
+          ? weather.clouds
+              .map((cloud) => `${COVER[cloud.cover] ?? cloud.cover}${cloud.baseFt ? ` at ${cloud.baseFt.toLocaleString("en-US")} ft` : ""}`)
+              .join(", ")
+          : "No cloud groups reported."}
+      </p>
+      {note && <p>{note}</p>}
+      {weather.observedAt && (
+        <p className="text-xs text-muted-foreground">Observed {formatGstDateTime(new Date(weather.observedAt))} GST</p>
+      )}
+      {weather.rawMetar && <p className="font-mono text-[11px] leading-relaxed break-all">{weather.rawMetar}</p>}
+      {weather.rawTaf && <p className="font-mono text-[11px] leading-relaxed break-all">{weather.rawTaf}</p>}
+    </div>
+  );
+}
+
+function typeLine(plane: LiveAircraft) {
+  const type = plane.typeName && plane.typeName !== "Aircraft" ? plane.typeName : "";
+  return [plane.registration, type].filter(Boolean).join(" · ");
+}
+
+function titleOf(plane: LiveAircraft | undefined) {
+  if (!plane) return "a flight";
+  return flightTitle(plane.callsign) || plane.registration || "a flight";
+}
