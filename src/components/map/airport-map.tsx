@@ -15,9 +15,11 @@ import {
 import type { Lighting } from "@/lib/lighting";
 import { advance, ingest, projectAhead, type Pose, type Track } from "@/lib/motion";
 import type { Favored } from "@/lib/runways";
-import { onTileLoad, preloadImagery } from "@/lib/tiles";
 import { drawAircraft, drawPath, drawTag, type Tag } from "@/components/map/draw-aircraft";
-import { drawField, type MapStyle } from "@/components/map/draw-field";
+import { drawLabels } from "@/components/map/draw-field";
+import { drawClouds } from "@/components/map/clouds";
+import type { Scenery } from "@/components/map/illustration";
+import { TileLayer } from "@/components/map/tile-layer";
 import { flightTitle } from "@/lib/airlines";
 
 export type FollowState = {
@@ -47,7 +49,6 @@ export function AirportMap({
   feedSeq,
   clockSkew,
   tags,
-  mapStyle,
   font,
   lighting,
   favored,
@@ -66,7 +67,6 @@ export function AirportMap({
   feedSeq: number;
   clockSkew: number;
   tags: Record<string, Tag>;
-  mapStyle: MapStyle;
   font: string;
   lighting: Lighting;
   favored: Favored;
@@ -89,7 +89,6 @@ export function AirportMap({
     feedSeq,
     clockSkew,
     tags,
-    mapStyle,
     font,
     lighting,
     favored,
@@ -110,7 +109,6 @@ export function AirportMap({
       feedSeq,
       clockSkew,
       tags,
-      mapStyle,
       font,
       lighting,
       favored,
@@ -182,10 +180,17 @@ export function AirportMap({
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(wrap);
-    preloadImagery();
-    const stopTiles = onTileLoad(() => {
-      state.staticKey = "";
-    });
+    const tiles = new TileLayer();
+    let tilesPending = true;
+    let cancelled = false;
+    fetch("/scenery.json")
+      .then((response) => (response.ok ? (response.json() as Promise<Scenery>) : null))
+      .then((scenery) => {
+        if (cancelled || !scenery) return;
+        tiles.setScenery(scenery);
+        state.staticKey = "";
+      })
+      .catch(() => undefined);
 
     const localPoint = (event: PointerEvent) => {
       const rect = liveCanvas.getBoundingClientRect();
@@ -405,25 +410,16 @@ export function AirportMap({
         props.lighting,
         props.closedRef ?? "",
         props.favored,
-        props.mapStyle,
         Math.round(w),
         Math.round(h),
       ].join("|");
-      if (key !== state.staticKey) {
+      if (key !== state.staticKey || tilesPending) {
         state.staticKey = key;
         staticCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        drawField({
-          ctx: staticCtx,
-          cam: camRef.current,
-          width: w,
-          height: h,
-          dpr,
-          style: props.mapStyle,
-          lighting: props.lighting,
-          closedRef: props.closedRef,
-          favored: props.favored,
-          font: props.font,
-        });
+        const params = { lighting: props.lighting, closedRef: props.closedRef, favored: props.favored, font: props.font };
+        tilesPending = !tiles.draw(staticCtx, camRef.current, w, h, dpr, params);
+        drawClouds(staticCtx, camRef.current, w, h, props.lighting);
+        drawLabels(staticCtx, camRef.current, w, h, props.lighting, props.font);
       }
 
       liveCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -556,7 +552,8 @@ export function AirportMap({
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
-      stopTiles();
+      cancelled = true;
+      tiles.clear();
       liveCanvas.removeEventListener("pointerdown", onPointerDown);
       liveCanvas.removeEventListener("pointermove", onPointerMove);
       liveCanvas.removeEventListener("pointerup", onPointerUp);

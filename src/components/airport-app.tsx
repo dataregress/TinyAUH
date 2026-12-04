@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BookMarked, CloudSun, Info, Layers, Minus, PlaneTakeoff, Plus, ScanSearch } from "lucide-react";
+import { BookMarked, CloudSun, Info, Minus, PlaneTakeoff, Plus, ScanSearch } from "lucide-react";
 import airport from "@/data/airport.json";
 import { AirportMap, type FollowState } from "@/components/map/airport-map";
 import type { Tag } from "@/components/map/draw-aircraft";
-import type { MapStyle } from "@/components/map/draw-field";
 import { FlightBoard } from "@/components/flight-board";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -67,7 +66,6 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
   const [board, setBoard] = useState<BoardPayload | null>(null);
   const [boardState, setBoardState] = useState<"loading" | "ready" | "error">("loading");
   const [showBoard, setShowBoard] = useState(true);
-  const [mapStyle, setMapStyle] = useState<MapStyle>("aerial");
   const [source, setSource] = useState<string | null>(null);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
@@ -321,7 +319,6 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         feedSeq={feedSeq}
         clockSkew={clockSkew}
         tags={tags}
-        mapStyle={mapStyle}
         font={fontFamily}
         lighting={lighting}
         favored={favored}
@@ -457,16 +454,6 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         <Button
           size="icon"
           variant="outline"
-          className="bg-popover/90 backdrop-blur-md"
-          aria-label={mapStyle === "aerial" ? "Switch to the drawn model" : "Switch to aerial imagery"}
-          title={mapStyle === "aerial" ? "Drawn model" : "Aerial imagery"}
-          onClick={() => setMapStyle((value) => (value === "aerial" ? "model" : "aerial"))}
-        >
-          <Layers />
-        </Button>
-        <Button
-          size="icon"
-          variant="outline"
           className="bg-popover/90 text-[10px] backdrop-blur-md"
           aria-label="Cycle daylight"
           onClick={() =>
@@ -585,7 +572,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
 
       <p className="pointer-events-auto absolute inset-x-0 bottom-1 z-20 text-center text-[10px] text-muted-foreground">
         <button type="button" className="underline-offset-2 hover:underline" onClick={() => setPanel("sources")}>
-          {source ? `Aircraft ${source}` : "Aircraft feed"} · Imagery Esri, Maxar, Earthstar Geographics · Map © OpenStreetMap · Weather AWC
+          {source ? `Aircraft ${source}` : "Aircraft feed"} · Map © OpenStreetMap · Weather AWC
         </button>
       </p>
 
@@ -684,7 +671,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
                 <p>Aircraft positions from {source ?? "public ADS-B feeds"} (adsb.fi, with adsb.lol as fallback).</p>
                 <p>Scheduled routes from adsbdb. They are airline schedules, not the clearance the crew was given.</p>
                 <p>Weather from the Aviation Weather Center METAR and TAF for OMAA.</p>
-                <p>Aerial imagery © Esri, Maxar, Earthstar Geographics and the GIS user community. Parked aircraft baked into the photo are from the day it was taken; the live ones carry flight tags.</p>
+                <p>The illustration is drawn in your browser from OpenStreetMap buildings, roads, stands and taxiways.</p>
                 <p>Arrivals and departures come from aircraft within 200 nm whose scheduled route starts or ends at AUH.</p>
                 <p>Map geometry © OpenStreetMap contributors, ODbL. Runway facts from the UAE GCAA AIP.</p>
                 <p>Not affiliated with Abu Dhabi Airports or Etihad Airways. {found.length} of {places} places found.</p>

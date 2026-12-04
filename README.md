@@ -1,6 +1,6 @@
 # Tiny AUH
 
-A small live model of Zayed International Airport in Abu Dhabi, after [Tiny SFO](https://tinysfo.com/). Real aircraft taxi, take off, and land on aerial imagery of the field. The airport sits in a hole in the clouds, and at night the taxiway centrelines, runway edges, and aprons light up. There is no air traffic control audio because that feed is not available.
+A small live model of Zayed International Airport in Abu Dhabi, after [Tiny SFO](https://tinysfo.com/). Real aircraft taxi, take off, and land on a hand-drawn style illustration of the field. The airport sits in a hole in the clouds, and at night the taxiway centrelines, runway edges, and aprons light up. There is no air traffic control audio because that feed is not available.
 
 ## Run it
 
@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-The dev server listens on port 4317. Scroll or pinch to move around the field. Search by flight, callsign, or registration. The Flights panel lists arrivals and departures; pick one to fly to it. TV mode follows an arrival, a departure, or something taxiing. The layers button switches between aerial imagery and the drawn model, and the A button cycles daylight. The collection is stored in this browser.
+The dev server listens on port 4317. Scroll or pinch to move around the field. Search by flight, callsign, or registration. The Flights panel lists arrivals and departures; pick one to fly to it. TV mode follows an arrival, a departure, or something taxiing. The A button cycles daylight. The collection is stored in this browser.
 
 `npm run check` runs the geometry and schedule checks. `npm run lint` runs ESLint. `npx tsx scripts/motion-replay.ts http://127.0.0.1:4317 40` records 40 seconds of live traffic and replays it through the motion code, printing the largest per-frame step for each aircraft.
 
@@ -21,7 +21,7 @@ The browser asks for traffic every two seconds. Each position carries its own re
 
 - Aircraft positions come from [adsb.fi](https://adsb.fi/), with [adsb.lol](https://adsb.lol/) as a fallback. Both rely on volunteer receivers, so an aircraft with its transponder off or out of a receiver's view will not appear.
 - Arrivals and departures are aircraft within 200 nm whose scheduled route from [adsbdb](https://www.adsbdb.com/) ends or starts at AUH. Nearby aircraft without a known route are sorted by whether they are climbing or descending, and are marked as guesses.
-- Aerial imagery is Esri World Imagery (Maxar, Earthstar Geographics). Aircraft that were parked when the photo was taken are part of the picture; live aircraft carry flight tags.
+- The illustration is painted in the browser into cached 512 px tiles from `public/scenery.json`, which `scripts/build_scenery.py` compiles from an OpenStreetMap extract (`scripts/scenery.overpassql`): buildings with heights, roads, parking, palms, sand, and water.
 - Weather is the METAR and TAF for OMAA from the Aviation Weather Center.
 - Taxiways, aprons, and labels are compiled from OpenStreetMap. Runway lengths, the maintenance windows, and the reference point follow the UAE GCAA AIP.
 
