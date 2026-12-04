@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BookMarked, CloudSun, Info, LocateFixed, Minus, PlaneTakeoff, Plus, Search, Tv } from "lucide-react";
+import { BookMarked, CloudSun, Info, LocateFixed, Minus, Moon, PlaneTakeoff, Plus, Search, Sun, SunMoon, Sunset, Tv } from "lucide-react";
 import airport from "@/data/airport.json";
 import { AirportMap, type FollowState, type MapInfo } from "@/components/map/airport-map";
 import type { Tag } from "@/components/map/draw-aircraft";
@@ -47,6 +47,13 @@ import type { WeatherPayload } from "@/app/api/weather/route";
 
 type Panel = "weather" | "airport" | "collection" | "sources" | "flights" | null;
 type Zoom = { kind: "in" | "out" | "fit"; n: number };
+
+const LIGHT_MODES: { value: Lighting | null; label: string }[] = [
+  { value: null, label: "auto, follows Abu Dhabi time" },
+  { value: "day", label: "day" },
+  { value: "dusk", label: "dusk" },
+  { value: "night", label: "night" },
+];
 
 const COVER: Record<string, string> = {
   SKC: "Clear",
@@ -98,6 +105,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
   const routeCache = useRef(new Map<string, FlightRoute | null>());
 
   const clock = now == null ? null : new Date(now);
+  const lightIndex = Math.max(0, LIGHT_MODES.findIndex((mode) => mode.value === override));
   const lighting = override ?? (clock ? lightingAt(clock, airport.arp.lat, airport.arp.lon) : "day");
   const favored: Favored = favoredDirection(weather?.windDir ?? null, weather?.windSpeed ?? null);
   const closed = clock ? closedRunway(clock) : null;
@@ -520,16 +528,12 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         <Button
           size="icon"
           variant="outline"
-          className="bg-popover/90 text-[10px] backdrop-blur-md"
-          aria-label="Cycle daylight"
-          onClick={() =>
-            setOverride((value) => {
-              const order: (Lighting | null)[] = [null, "day", "dusk", "night"];
-              return order[(order.indexOf(value) + 1) % order.length];
-            })
-          }
+          className="bg-popover/90 backdrop-blur-md"
+          aria-label={`Lighting: ${LIGHT_MODES[lightIndex].label}. Switch to ${LIGHT_MODES[(lightIndex + 1) % LIGHT_MODES.length].label}`}
+          title={`Lighting: ${LIGHT_MODES[lightIndex].label}`}
+          onClick={() => setOverride(LIGHT_MODES[(lightIndex + 1) % LIGHT_MODES.length].value)}
         >
-          {override ? override.slice(0, 1).toUpperCase() : "A"}
+          {override === "day" ? <Sun /> : override === "dusk" ? <Sunset /> : override === "night" ? <Moon /> : <SunMoon />}
         </Button>
       </div>
 
