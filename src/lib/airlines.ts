@@ -90,6 +90,12 @@ export function liveryFor(callsign: string): Livery {
   };
 }
 
+/** Our own livery table beats the route database, which mislabels some operators. */
+export function operatorName(callsign: string, fromRoute: string | null | undefined) {
+  const prefix = callsign.trim().toUpperCase().slice(0, 3);
+  return LIVERIES[prefix]?.name ?? fromRoute ?? liveryFor(callsign).name;
+}
+
 export function flightTitle(callsign: string) {
   const cleaned = callsign.trim().toUpperCase();
   const livery = liveryFor(cleaned);

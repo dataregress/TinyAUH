@@ -1,6 +1,6 @@
 # Tiny AUH
 
-A small live model of Zayed International Airport in Abu Dhabi. Real aircraft move across a miniature of the field: Terminal A between the runways, the closed southern terminals, taxiways, and the tower. There is no air traffic control audio. That feed is not available, so a dotted line ahead of a taxiing aircraft is only a guess from its heading.
+A small live model of Zayed International Airport in Abu Dhabi, after [Tiny SFO](https://tinysfo.com/). Real aircraft taxi, take off, and land on aerial imagery of the field. The airport sits in a hole in the clouds, and at night the taxiway centrelines, runway edges, and aprons light up. There is no air traffic control audio because that feed is not available.
 
 ## Run it
 
@@ -9,17 +9,20 @@ npm install
 npm run dev
 ```
 
-The dev server listens on port 4317. Open the page, then scroll or pinch to move around the field. Search by flight, callsign, or registration. TV mode follows an arrival, a departure, or something taxiing. The collection is stored in this browser.
+The dev server listens on port 4317. Scroll or pinch to move around the field. Search by flight, callsign, or registration. The Flights panel lists arrivals and departures; pick one to fly to it. TV mode follows an arrival, a departure, or something taxiing. The layers button switches between aerial imagery and the drawn model, and the A button cycles daylight. The collection is stored in this browser.
 
-`npm run check` runs the geometry and schedule checks. `npm run lint` runs ESLint.
+`npm run check` runs the geometry and schedule checks. `npm run lint` runs ESLint. `npx tsx scripts/motion-replay.ts http://127.0.0.1:4317 40` records 40 seconds of live traffic and replays it through the motion code, printing the largest per-frame step for each aircraft.
+
+## How the motion works
+
+The browser asks for traffic every two seconds. Each position carries its own report age, so a fix is placed at the moment the aircraft sent it, not when it was fetched. Aircraft are drawn 1.2 seconds behind the wall clock along a Hermite curve through their fixes, with their reported speed and track as tangents. Between fixes they keep moving at their reported speed. When a new fix disagrees, the difference bleeds away at no more than the aircraft's own pace. On the ground, an aircraft that has run ahead of its real position waits rather than rolling backwards. Taxiing aircraft are pulled onto the nearest taxiway or runway centreline when their heading agrees.
 
 ## What is live
 
-- Aircraft positions come from [adsb.fi](https://adsb.fi/), with [adsb.lol](https://adsb.lol/) as a fallback. The picture is a few seconds behind the sky so the motion can stay smooth.
-- Scheduled routes come from [adsbdb](https://www.adsbdb.com/). They are schedules, not clearances.
+- Aircraft positions come from [adsb.fi](https://adsb.fi/), with [adsb.lol](https://adsb.lol/) as a fallback. Both rely on volunteer receivers, so an aircraft with its transponder off or out of a receiver's view will not appear.
+- Arrivals and departures are aircraft within 200 nm whose scheduled route from [adsbdb](https://www.adsbdb.com/) ends or starts at AUH. Nearby aircraft without a known route are sorted by whether they are climbing or descending, and are marked as guesses.
+- Aerial imagery is Esri World Imagery (Maxar, Earthstar Geographics). Aircraft that were parked when the photo was taken are part of the picture; live aircraft carry flight tags.
 - Weather is the METAR and TAF for OMAA from the Aviation Weather Center.
-- The map is compiled from OpenStreetMap. Runway lengths, the maintenance windows, and the reference point follow the UAE GCAA AIP.
-
-Ground vehicles, fire trucks, palms, and the windsock are scenery.
+- Taxiways, aprons, and labels are compiled from OpenStreetMap. Runway lengths, the maintenance windows, and the reference point follow the UAE GCAA AIP.
 
 This project is not affiliated with Abu Dhabi Airports or Etihad Airways.

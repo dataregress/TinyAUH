@@ -381,12 +381,12 @@ function drawTaxiLights(
   lighting: Lighting,
 ) {
   if (cam.mpp > 16) return;
-  const spacing = cam.mpp < 3 ? 15 : cam.mpp < 7 ? 30 : 60;
-  const r = cam.mpp < 3 ? 1.8 : 1.3;
+  const spacing = cam.mpp < 1.5 ? 15 : cam.mpp < 4 ? 40 : 90;
+  const r = cam.mpp < 1.5 ? 1.6 : 1.1;
   ctx.save();
-  ctx.fillStyle = lighting === "night" ? "rgba(96, 255, 150, 0.95)" : "rgba(96, 255, 150, 0.7)";
-  ctx.shadowColor = "rgba(60, 255, 130, 0.9)";
-  ctx.shadowBlur = cam.mpp < 4 ? 6 : 3;
+  ctx.fillStyle = lighting === "night" ? "rgba(110, 255, 160, 0.8)" : "rgba(110, 255, 160, 0.55)";
+  ctx.shadowColor = "rgba(60, 255, 130, 0.8)";
+  ctx.shadowBlur = cam.mpp < 2 ? 5 : 0;
   for (const taxiway of airport.taxiways) {
     if (taxiway.status !== "active") continue;
     const line = taxiway.line as Pt[];

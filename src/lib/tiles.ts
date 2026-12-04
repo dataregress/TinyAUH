@@ -23,7 +23,6 @@ function tile(z: number, x: number, y: number, now: number) {
   let entry = cache.get(key);
   if (!entry) {
     const img = new Image();
-    img.crossOrigin = "anonymous";
     img.decoding = "async";
     entry = { img, ready: false, failed: false, used: now };
     const current = entry;

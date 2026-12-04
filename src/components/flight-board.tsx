@@ -3,7 +3,7 @@
 import { PlaneLanding, PlaneTakeoff } from "lucide-react";
 import type { BoardFlight, BoardPayload } from "@/app/api/board/route";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { flightTitle, liveryFor } from "@/lib/airlines";
+import { flightTitle, operatorName } from "@/lib/airlines";
 import { formatGst } from "@/lib/format";
 
 const LIVE_STAGES = new Set(["final", "landing", "taxi-in", "taxi-out", "takeoff"]);
@@ -102,7 +102,7 @@ function Rows({
                     {row.other && <span className="text-xs text-muted-foreground">{row.other.iata}</span>}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    {row.airline ?? liveryFor(row.callsign).name}
+                    {operatorName(row.callsign, row.airline)}
                     {row.typeCode ? ` · ${row.typeCode}` : ""}
                     {row.guessed ? " · direction guessed from climb" : ""}
                   </span>

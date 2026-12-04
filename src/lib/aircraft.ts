@@ -172,7 +172,7 @@ export function phaseOf(input: {
   }
   const aligned =
     angleDiff(input.heading, 128) < 28 || angleDiff(input.heading, 308) < 28;
-  if (alt < 5500 && input.distanceNm < 18 && (vr < -120 || alt < 2800) && aligned) {
+  if (alt < 5500 && input.distanceNm < 18 && (vr < -120 || (alt < 2800 && vr < 250)) && aligned) {
     return { phase: "approach", label: "On approach" };
   }
   if (vr > 250 && alt < 16_000) return { phase: "climb", label: "Climbing" };

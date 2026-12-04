@@ -386,12 +386,14 @@ function parse(hex: string) {
 }
 
 function shade(hex: string, amount: number) {
+  if (!hex.startsWith("#")) return hex;
   const [r, g, b] = parse(hex);
   const f = (c: number) => Math.round(amount >= 0 ? c + (255 - c) * amount : c * (1 + amount));
   return `rgb(${f(r)}, ${f(g)}, ${f(b)})`;
 }
 
 function dim(hex: string) {
+  if (!hex.startsWith("#")) return hex;
   const [r, g, b] = parse(hex);
   const rgb = [r * 0.62, g * 0.64, b * 0.72].map((c) => Math.round(c).toString(16).padStart(2, "0"));
   return `#${rgb.join("")}`;

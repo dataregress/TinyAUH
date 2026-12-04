@@ -20,7 +20,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { emergencyLabel, phaseOf, type LiveAircraft } from "@/lib/aircraft";
-import { flightTitle, liveryFor } from "@/lib/airlines";
+import { flightTitle, liveryFor, operatorName } from "@/lib/airlines";
 import {
   ago,
   formatAltitude,
@@ -491,7 +491,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-[0.68rem] tracking-[0.16em] text-muted-foreground uppercase">
-                {route?.airline || liveryFor(selectedPlane.callsign).name}
+                {operatorName(selectedPlane.callsign, route?.airline)}
               </p>
               <h2 className="font-display text-3xl leading-none">{flightTitle(selectedPlane.callsign) || selectedPlane.registration || "Aircraft"}</h2>
             </div>
