@@ -12,6 +12,20 @@ const inflight = new Map<string, Promise<FlightRoute | null>>();
 const TTL = 6 * 60 * 60 * 1000;
 const MISS_TTL = 30 * 60 * 1000;
 const LIMIT = 1500;
+/** Upstream route lookups allowed per minute, shared by every visitor. */
+const BUDGET = 60;
+const budget = { start: 0, spent: 0 };
+
+function spendBudget() {
+  const now = Date.now();
+  if (now - budget.start > 60_000) {
+    budget.start = now;
+    budget.spent = 0;
+  }
+  if (budget.spent >= BUDGET) return false;
+  budget.spent += 1;
+  return true;
+}
 
 export function cleanCallsign(value: string) {
   const callsign = value.trim().toUpperCase().replace(/\s+/g, "");
@@ -31,6 +45,7 @@ export async function lookupRoute(callsign: string): Promise<FlightRoute | null>
   if (known !== undefined) return known;
   const pending = inflight.get(callsign);
   if (pending) return pending;
+  if (!spendBudget()) return null;
   const job = (async () => {
     try {
       const response = await fetch(`https://api.adsbdb.com/v0/callsign/${callsign}`, {

@@ -3,15 +3,19 @@
 import { useEffect, useRef } from "react";
 import airport from "@/data/airport.json";
 import type { LiveAircraft } from "@/lib/aircraft";
+import { distanceToRing, fitCamera, pointInRing, type Camera } from "@/lib/geo";
 import {
-  distanceToRing,
-  fitCamera,
-  pointInRing,
-  screenToWorld,
-  worldToScreen,
-  zoomAt,
-  type Camera,
-} from "@/lib/geo";
+  MAX_TILT,
+  makeView,
+  planeCam,
+  planeTransform,
+  toViewport,
+  viewKey,
+  viewportToWorld,
+  worldToViewport,
+  zoomAtViewport,
+  type View,
+} from "@/lib/view";
 import type { Lighting } from "@/lib/lighting";
 import { advance, ingest, projectAhead, type Pose, type Track } from "@/lib/motion";
 import type { Favored } from "@/lib/runways";
@@ -58,6 +62,7 @@ export function AirportMap({
   flyToken,
   zoomToken,
   tv,
+  tilt,
   resumeToken,
   onSelect,
   onFollow,
@@ -76,13 +81,15 @@ export function AirportMap({
   flyToken: number;
   zoomToken: { kind: "in" | "out" | "fit"; n: number } | null;
   tv: boolean;
+  tilt: boolean;
   resumeToken: number;
   onSelect: (hex: string | null) => void;
   onFollow: (state: FollowState) => void;
   onEgg: (egg: { id: string; title: string; body: string }) => void;
 }) {
-  const staticRef = useRef<HTMLCanvasElement>(null);
   const liveRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const planeRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const propsRef = useRef({
     aircraft,
@@ -98,6 +105,7 @@ export function AirportMap({
     flyToken,
     zoomToken,
     tv,
+    tilt,
     resumeToken,
     onSelect,
     onFollow,
@@ -118,6 +126,7 @@ export function AirportMap({
       flyToken,
       zoomToken,
       tv,
+      tilt,
       resumeToken,
       onSelect,
       onFollow,
@@ -126,7 +135,8 @@ export function AirportMap({
   });
 
   const camRef = useRef<Camera>({ cx: 0, cy: 0, mpp: 8 });
-  const sizeRef = useRef({ w: 1, h: 1, dpr: 1 });
+  const sizeRef = useRef({ w: 1, h: 1, dpr: 1, pdpr: 1 });
+  const viewRef = useRef<View>(makeView(1, 1, 0, 0));
   const tracksRef = useRef(new Map<string, Track>());
   const posesRef = useRef(
     new Map<string, { sx: number; sy: number; span: number; x: number; y: number }>(),
@@ -138,16 +148,20 @@ export function AirportMap({
 
   useEffect(() => {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const staticCanvas = staticRef.current;
+    const staticCanvas = document.createElement("canvas");
     const liveCanvas = liveRef.current;
+    const overlay = overlayRef.current;
+    const plane = planeRef.current;
     const wrap = wrapRef.current;
-    if (!staticCanvas || !liveCanvas || !wrap) return;
+    if (!liveCanvas || !overlay || !plane || !wrap) return;
     const staticCtx = staticCanvas.getContext("2d");
     const liveCtx = liveCanvas.getContext("2d");
-    if (!staticCtx || !liveCtx) return;
+    const overlayCtx = overlay.getContext("2d");
+    if (!staticCtx || !liveCtx || !overlayCtx) return;
+    const startTilt = propsRef.current.tilt ? MAX_TILT : 0;
 
     const state = {
-      drag: null as { x: number; y: number; cx: number; cy: number; moved: boolean } | null,
+      drag: null as { x: number; y: number; wx: number; wy: number; moved: boolean } | null,
       pointers: new Map<number, { x: number; y: number }>(),
       pinch: null as { dist: number; mpp: number } | null,
       seenFeed: -1,
@@ -161,20 +175,56 @@ export function AirportMap({
       report: "",
       staticKey: "",
       cursor: "",
+      tiltShown: startTilt,
+      tiltFrom: startTilt,
+      tiltTarget: startTilt,
+      tiltStart: 0,
+      sizedFor: -1,
+      transform: "",
+      lastClick: null as { t: number; x: number; y: number } | null,
+      clickTimer: 0 as number | ReturnType<typeof setTimeout>,
+      zoomAnim: null as { x: number; y: number; from: number; to: number; start: number } | null,
+    };
+
+    const setView = (tilt: number, sizedFor: number) => {
+      const { w, h, dpr } = sizeRef.current;
+      const next = makeView(w, h, sizedFor, tilt);
+      const resized = viewKey(next) !== viewKey(viewRef.current) || state.sizedFor !== sizedFor;
+      viewRef.current = next;
+      if (resized) {
+        state.sizedFor = sizedFor;
+        const pdpr = Math.min(dpr, Math.sqrt(3_000_000 / Math.max(1, next.pw * next.ph)));
+        sizeRef.current.pdpr = pdpr;
+        for (const canvas of [staticCanvas, liveCanvas]) {
+          canvas.width = Math.max(1, Math.floor(next.pw * pdpr));
+          canvas.height = Math.max(1, Math.floor(next.ph * pdpr));
+        }
+        plane.style.left = `${w / 2 - next.ox}px`;
+        plane.style.top = `${h / 2 - next.oy}px`;
+        plane.style.width = `${next.pw}px`;
+        plane.style.height = `${next.ph}px`;
+        plane.style.transformOrigin = `${next.ox}px ${next.oy}px`;
+        state.staticKey = "";
+      }
+      const transform = planeTransform(next);
+      if (transform !== state.transform) {
+        state.transform = transform;
+        plane.style.transform = transform;
+      }
     };
 
     const resize = () => {
       const rect = wrap.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      sizeRef.current = { w: rect.width, h: rect.height, dpr };
-      for (const canvas of [staticCanvas, liveCanvas]) {
-        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
-      }
+      sizeRef.current = { w: rect.width, h: rect.height, dpr, pdpr: sizeRef.current.pdpr };
+      overlay.width = Math.max(1, Math.floor(rect.width * dpr));
+      overlay.height = Math.max(1, Math.floor(rect.height * dpr));
       if (!readyRef.current && rect.width > 0) {
         camRef.current = fitCamera(airport.bounds, rect.width, rect.height);
         readyRef.current = true;
       }
+      state.sizedFor = -1;
+      setView(state.tiltShown, Math.max(state.tiltShown, state.tiltTarget));
       state.staticKey = "";
     };
     resize();
@@ -193,22 +243,17 @@ export function AirportMap({
       .catch(() => undefined);
 
     const localPoint = (event: PointerEvent) => {
-      const rect = liveCanvas.getBoundingClientRect();
+      const rect = overlay.getBoundingClientRect();
       return { x: event.clientX - rect.left, y: event.clientY - rect.top };
     };
 
     const onPointerDown = (event: PointerEvent) => {
-      liveCanvas.setPointerCapture(event.pointerId);
+      overlay.setPointerCapture(event.pointerId);
       const point = localPoint(event);
       state.pointers.set(event.pointerId, point);
       if (state.pointers.size === 1) {
-        state.drag = {
-          x: point.x,
-          y: point.y,
-          cx: camRef.current.cx,
-          cy: camRef.current.cy,
-          moved: false,
-        };
+        const [wx, wy] = viewportToWorld(camRef.current, viewRef.current, point.x, point.y);
+        state.drag = { x: point.x, y: point.y, wx, wy, moved: false };
       }
       if (state.pointers.size === 2) {
         const [a, b] = [...state.pointers.values()];
@@ -223,13 +268,12 @@ export function AirportMap({
     const onPointerMove = (event: PointerEvent) => {
       const point = localPoint(event);
       if (state.pointers.has(event.pointerId)) state.pointers.set(event.pointerId, point);
-      const { w, h } = sizeRef.current;
       if (state.pointers.size === 2 && state.pinch) {
         const [a, b] = [...state.pointers.values()];
         const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
         const midX = (a.x + b.x) / 2;
         const midY = (a.y + b.y) / 2;
-        zoomAt(camRef.current, w, h, midX, midY, state.pinch.mpp * (state.pinch.dist / dist));
+        zoomAtViewport(camRef.current, viewRef.current, midX, midY, state.pinch.mpp * (state.pinch.dist / dist));
         pauseFollow(state);
         return;
       }
@@ -237,8 +281,9 @@ export function AirportMap({
         const dx = point.x - state.drag.x;
         const dy = point.y - state.drag.y;
         if (Math.hypot(dx, dy) > 4) state.drag.moved = true;
-        camRef.current.cx = state.drag.cx - dx * camRef.current.mpp;
-        camRef.current.cy = state.drag.cy + dy * camRef.current.mpp;
+        const [nx, ny] = viewportToWorld(camRef.current, viewRef.current, point.x, point.y);
+        camRef.current.cx += state.drag.wx - nx;
+        camRef.current.cy += state.drag.wy - ny;
         if (state.drag.moved) pauseFollow(state);
         return;
       }
@@ -246,7 +291,7 @@ export function AirportMap({
       const next = hoverRef.current ? "pointer" : "grab";
       if (state.cursor !== next) {
         state.cursor = next;
-        liveCanvas.style.cursor = next;
+        overlay.style.cursor = next;
       }
     };
 
@@ -256,17 +301,40 @@ export function AirportMap({
       state.pointers.delete(event.pointerId);
       if (state.pointers.size < 2) state.pinch = null;
       state.drag = null;
-      if (wasClick) handleClick(point.x, point.y);
+      if (!wasClick) return;
+      const t = performance.now();
+      const last = state.lastClick;
+      if (last && t - last.t < 320 && Math.hypot(point.x - last.x, point.y - last.y) < 28) {
+        state.lastClick = null;
+        clearTimeout(state.clickTimer);
+        startZoom(point.x, point.y, event.shiftKey ? 2 : 0.5);
+        return;
+      }
+      state.lastClick = { t, x: point.x, y: point.y };
+      if (pick(point.x, point.y)) {
+        handleClick(point.x, point.y);
+      } else {
+        clearTimeout(state.clickTimer);
+        state.clickTimer = setTimeout(() => handleClick(point.x, point.y), 300);
+      }
+    };
+
+    const startZoom = (x: number, y: number, factor: number) => {
+      const from = camRef.current.mpp;
+      const to = Math.min(90, Math.max(0.65, from * factor));
+      if (reduced) zoomAtViewport(camRef.current, viewRef.current, x, y, to);
+      else state.zoomAnim = { x, y, from, to, start: performance.now() };
+      pauseFollow(state);
     };
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      const rect = liveCanvas.getBoundingClientRect();
+      const rect = overlay.getBoundingClientRect();
       const sx = event.clientX - rect.left;
       const sy = event.clientY - rect.top;
-      const { w, h } = sizeRef.current;
       const factor = event.deltaY > 0 ? 1.08 : 0.92;
-      zoomAt(camRef.current, w, h, sx, sy, camRef.current.mpp * factor);
+      state.zoomAnim = null;
+      zoomAtViewport(camRef.current, viewRef.current, sx, sy, camRef.current.mpp * factor);
       pauseFollow(state);
     };
 
@@ -291,8 +359,7 @@ export function AirportMap({
         propsRef.current.onSelect(hex);
         return;
       }
-      const { w, h } = sizeRef.current;
-      const [x, y] = screenToWorld(camRef.current, w, h, sx, sy);
+      const [x, y] = viewportToWorld(camRef.current, viewRef.current, sx, sy);
       const sock = sockRef.current;
       const slop = Math.min(16 * camRef.current.mpp, 90);
       if (Math.hypot(x - sock.x, y - sock.y) <= Math.max(42, slop)) {
@@ -322,16 +389,36 @@ export function AirportMap({
       propsRef.current.onSelect(null);
     }
 
-    liveCanvas.addEventListener("pointerdown", onPointerDown);
-    liveCanvas.addEventListener("pointermove", onPointerMove);
-    liveCanvas.addEventListener("pointerup", onPointerUp);
-    liveCanvas.addEventListener("pointercancel", onPointerUp);
-    liveCanvas.addEventListener("wheel", onWheel, { passive: false });
+    overlay.addEventListener("pointerdown", onPointerDown);
+    overlay.addEventListener("pointermove", onPointerMove);
+    overlay.addEventListener("pointerup", onPointerUp);
+    overlay.addEventListener("pointercancel", onPointerUp);
+    overlay.addEventListener("wheel", onWheel, { passive: false });
 
     let frame = 0;
     const loop = (now: number) => {
       const props = propsRef.current;
-      const { w, h, dpr } = sizeRef.current;
+      const target = props.tilt ? MAX_TILT : 0;
+      if (target !== state.tiltTarget) {
+        state.tiltFrom = state.tiltShown;
+        state.tiltTarget = target;
+        state.tiltStart = now;
+      }
+      const tiltK = reduced ? 1 : Math.min(1, (now - state.tiltStart) / 650);
+      const eased = tiltK < 0.5 ? 2 * tiltK * tiltK : 1 - (-2 * tiltK + 2) ** 2 / 2;
+      state.tiltShown = state.tiltFrom + (state.tiltTarget - state.tiltFrom) * eased;
+      setView(state.tiltShown, tiltK < 1 ? Math.max(state.tiltFrom, state.tiltTarget) : state.tiltTarget);
+      const view = viewRef.current;
+      const { w, h, dpr, pdpr } = sizeRef.current;
+      const pw = view.pw;
+      const ph = view.ph;
+      if (state.zoomAnim) {
+        const k = Math.min(1, (now - state.zoomAnim.start) / 280);
+        const e = 1 - (1 - k) ** 3;
+        const mpp = state.zoomAnim.from * (state.zoomAnim.to / state.zoomAnim.from) ** e;
+        zoomAtViewport(camRef.current, view, state.zoomAnim.x, state.zoomAnim.y, mpp);
+        if (k >= 1) state.zoomAnim = null;
+      }
       if (props.feedSeq !== state.seenFeed) {
         state.seenFeed = props.feedSeq;
         ingest(tracksRef.current, props.aircraft, props.clockSkew, Date.now());
@@ -343,7 +430,7 @@ export function AirportMap({
           camRef.current = fitCamera(airport.bounds, w, h);
         } else {
           const factor = props.zoomToken.kind === "in" ? 0.8 : 1.25;
-          zoomAt(camRef.current, w, h, w / 2, h / 2, camRef.current.mpp * factor);
+          zoomAtViewport(camRef.current, view, w / 2, h / 2, camRef.current.mpp * factor);
         }
       }
       if (props.resumeToken !== state.resumeSeen) {
@@ -403,29 +490,34 @@ export function AirportMap({
       }
 
       sockRef.current = windsockPoint(props.favored);
+      const cam = planeCam(camRef.current, view);
       const key = [
-        camRef.current.cx.toFixed(2),
-        camRef.current.cy.toFixed(2),
-        camRef.current.mpp.toFixed(4),
+        cam.cx.toFixed(2),
+        cam.cy.toFixed(2),
+        cam.mpp.toFixed(4),
         props.lighting,
         props.closedRef ?? "",
         props.favored,
-        Math.round(w),
-        Math.round(h),
+        pw,
+        ph,
+        pdpr,
       ].join("|");
       if (key !== state.staticKey || tilesPending) {
         state.staticKey = key;
-        staticCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        staticCtx.setTransform(pdpr, 0, 0, pdpr, 0, 0);
         const params = { lighting: props.lighting, closedRef: props.closedRef, favored: props.favored, font: props.font };
-        tilesPending = !tiles.draw(staticCtx, camRef.current, w, h, dpr, params);
-        drawClouds(staticCtx, camRef.current, w, h, props.lighting);
-        drawLabels(staticCtx, camRef.current, w, h, props.lighting, props.font);
+        tilesPending = !tiles.draw(staticCtx, cam, pw, ph, pdpr, params);
+        drawClouds(staticCtx, cam, pw, ph, props.lighting);
       }
 
-      liveCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      liveCtx.clearRect(0, 0, w, h);
+      liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+      liveCtx.drawImage(staticCanvas, 0, 0);
+      liveCtx.setTransform(pdpr, 0, 0, pdpr, 0, 0);
+      overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      overlayCtx.clearRect(0, 0, w, h);
       const night = props.lighting === "night";
-      const cam = camRef.current;
+      const project = (x: number, y: number) => worldToViewport(camRef.current, view, x, y);
+      drawLabels(overlayCtx, cam.mpp, w, h, project, props.lighting, props.font);
       const trails = trailsRef.current;
       for (const [hex, item] of poses) {
         if (item.plane.onGround) {
@@ -450,7 +542,7 @@ export function AirportMap({
             : tag?.kind === "dep"
               ? night ? "rgba(244, 185, 104, 0.5)" : "rgba(180, 96, 15, 0.45)"
               : night ? "rgba(240, 236, 228, 0.3)" : "rgba(255, 255, 255, 0.45)";
-        drawPath(liveCtx, points, cam, w, h, color, false);
+        drawPath(liveCtx, points, cam, pw, ph, color, false);
       }
       for (const hex of trails.keys()) if (!poses.has(hex)) trails.delete(hex);
 
@@ -462,8 +554,8 @@ export function AirportMap({
             liveCtx,
             [[selectedItem.pose.x, selectedItem.pose.y], ...ahead],
             cam,
-            w,
-            h,
+            pw,
+            ph,
             night ? "rgba(255, 228, 170, 0.9)" : "rgba(255, 252, 244, 0.95)",
             true,
           );
@@ -487,8 +579,8 @@ export function AirportMap({
           plane: item.plane,
           pose: item.pose,
           cam,
-          width: w,
-          height: h,
+          width: pw,
+          height: ph,
           selected: item.plane.hex === props.selectedHex,
           hovered: item.plane.hex === hoverRef.current,
           night,
@@ -496,11 +588,15 @@ export function AirportMap({
           fade: item.fade,
         });
         if (!mark) continue;
-        screenPoses.set(item.plane.hex, { sx: mark.sx, sy: mark.sy, span: mark.span, x: item.pose.x, y: item.pose.y });
+        const [vx, vy] = toViewport(view, mark.sx, mark.sy);
+        const [ex] = toViewport(view, mark.sx + 1, mark.sy);
+        const [lx, ly] = toViewport(view, mark.lx, mark.ly);
+        if (vx < -60 || vy < -60 || vx > w + 60 || vy > h + 60) continue;
+        screenPoses.set(item.plane.hex, { sx: vx, sy: vy, span: mark.span * Math.abs(ex - vx), x: item.pose.x, y: item.pose.y });
         drawn.push({
           plane: item.plane,
-          lx: mark.lx,
-          ly: mark.ly,
+          lx,
+          ly,
           selected: item.plane.hex === props.selectedHex,
           hovered: item.plane.hex === hoverRef.current,
           span: mark.span,
@@ -531,7 +627,7 @@ export function AirportMap({
         const guess = title.length * 7 + (tag ? 58 : 14);
         const box = { x: item.lx - guess / 2, y: item.ly - 10, w: guess, h: 20 };
         if (!item.selected && !item.hovered && boxes.some((other) => overlaps(box, other))) continue;
-        const size = drawTag(liveCtx, {
+        const size = drawTag(overlayCtx, {
           title,
           tag,
           x: item.lx,
@@ -543,8 +639,8 @@ export function AirportMap({
         boxes.push({ x: item.lx - size.w / 2, y: item.ly - size.h / 2, w: size.w, h: size.h });
       }
 
-      drawWindsock(liveCtx, camRef.current, w, h, sockRef.current, props.windDir, props.lighting, now, reduced);
-      drawScale(liveCtx, camRef.current, w, h, props.lighting, props.font);
+      drawWindsock(overlayCtx, project(sockRef.current.x, sockRef.current.y), props.windDir, props.lighting, now, reduced);
+      drawScale(overlayCtx, camRef.current, w, h, props.lighting, props.font);
       frame = requestAnimationFrame(loop);
     };
     frame = requestAnimationFrame(loop);
@@ -554,19 +650,22 @@ export function AirportMap({
       observer.disconnect();
       cancelled = true;
       tiles.clear();
-      liveCanvas.removeEventListener("pointerdown", onPointerDown);
-      liveCanvas.removeEventListener("pointermove", onPointerMove);
-      liveCanvas.removeEventListener("pointerup", onPointerUp);
-      liveCanvas.removeEventListener("pointercancel", onPointerUp);
-      liveCanvas.removeEventListener("wheel", onWheel);
+      clearTimeout(state.clickTimer);
+      overlay.removeEventListener("pointerdown", onPointerDown);
+      overlay.removeEventListener("pointermove", onPointerMove);
+      overlay.removeEventListener("pointerup", onPointerUp);
+      overlay.removeEventListener("pointercancel", onPointerUp);
+      overlay.removeEventListener("wheel", onWheel);
     };
   }, []);
 
   return (
-    <div ref={wrapRef} className="absolute inset-0 touch-none">
-      <canvas ref={staticRef} className="absolute inset-0 h-full w-full" aria-hidden />
+    <div ref={wrapRef} className="absolute inset-0 touch-none overflow-hidden select-none">
+      <div ref={planeRef} className="pointer-events-none absolute will-change-transform" aria-hidden>
+        <canvas ref={liveRef} className="absolute inset-0 h-full w-full" />
+      </div>
       <canvas
-        ref={liveRef}
+        ref={overlayRef}
         className="absolute inset-0 h-full w-full"
         role="img"
         aria-label="Live model of Zayed International Airport"
@@ -633,16 +732,12 @@ function windsockPoint(favored: Favored) {
 
 function drawWindsock(
   ctx: CanvasRenderingContext2D,
-  cam: Camera,
-  width: number,
-  height: number,
-  sock: { x: number; y: number },
+  [sx, sy]: [number, number],
   windDir: number | null,
   lighting: Lighting,
   now: number,
   reduced: boolean,
 ) {
-  const { sx, sy } = worldToScreen(cam, width, height, sock.x, sock.y);
   const heading = ((windDir ?? 310) + 180) % 360;
   ctx.save();
   ctx.translate(sx, sy);

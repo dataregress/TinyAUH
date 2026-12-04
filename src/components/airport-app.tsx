@@ -74,6 +74,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
   const [query, setQuery] = useState("");
   const [panel, setPanel] = useState<Panel>(null);
   const [tv, setTv] = useState(false);
+  const [tilt, setTilt] = useState(true);
   const [follow, setFollow] = useState<FollowState>({ hex: null, paused: false });
   const [flyToken, setFlyToken] = useState(0);
   const [resumeToken, setResumeToken] = useState(0);
@@ -328,6 +329,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         flyToken={flyToken}
         zoomToken={zoom}
         tv={tv}
+        tilt={tilt}
         resumeToken={resumeToken}
         onSelect={(hex) => {
           setSelected(hex);
@@ -450,6 +452,17 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         </Button>
         <Button size="icon" variant="outline" className="bg-popover/90 backdrop-blur-md" onClick={() => setZoom({ kind: "fit", n: Date.now() })} aria-label="Fit the airport">
           <ScanSearch />
+        </Button>
+        <Button
+          size="icon"
+          variant="outline"
+          className="bg-popover/90 text-[10px] font-semibold backdrop-blur-md"
+          aria-label={tilt ? "Look straight down" : "Tilt the view"}
+          aria-pressed={tilt}
+          title={tilt ? "Look straight down" : "Tilt the view"}
+          onClick={() => setTilt((value) => !value)}
+        >
+          {tilt ? "2D" : "3D"}
         </Button>
         <Button
           size="icon"
