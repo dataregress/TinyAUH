@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BookMarked, CloudSun, Info, Minus, PlaneTakeoff, Plus, ScanSearch } from "lucide-react";
+import { BookMarked, CloudSun, Info, LocateFixed, Minus, PlaneTakeoff, Plus, Search, Tv } from "lucide-react";
 import airport from "@/data/airport.json";
 import { AirportMap, type FollowState, type MapInfo } from "@/components/map/airport-map";
 import type { Tag } from "@/components/map/draw-aircraft";
@@ -18,6 +18,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { emergencyLabel, phaseOf, type LiveAircraft } from "@/lib/aircraft";
 import { flightTitle, liveryFor, operatorName } from "@/lib/airlines";
 import {
@@ -67,6 +68,8 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
   const [board, setBoard] = useState<BoardPayload | null>(null);
   const [boardState, setBoardState] = useState<"loading" | "ready" | "error">("loading");
   const [showBoard, setShowBoard] = useState(true);
+  const [wide, setWide] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [source, setSource] = useState<string | null>(null);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
@@ -125,6 +128,14 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
   useEffect(() => {
     document.documentElement.classList.toggle("dark", lighting === "night");
   }, [lighting]);
+
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1024px)");
+    const update = () => setWide(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     let stop = false;
@@ -253,12 +264,20 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
       }
       if (event.key === "/") {
         event.preventDefault();
+        setSearchOpen(true);
         searchRef.current?.focus();
-      } else if (event.key === "Escape") setSelected(null);
+      } else if (event.key === "Escape") {
+        setSelected(null);
+        setSearchOpen(false);
+      }
       else if (event.key === "t" || event.key === "T") setTv((value) => !value);
       else if (event.key === "+" || event.key === "=") setZoom({ kind: "in", n: Date.now() });
       else if (event.key === "-" || event.key === "_") setZoom({ kind: "out", n: Date.now() });
-      else if (event.key === "0") setZoom({ kind: "fit", n: Date.now() });
+      else if (event.key === "0" || event.key === "h" || event.key === "H") {
+        setTv(false);
+        setSelected(null);
+        setZoom({ kind: "fit", n: Date.now() });
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -295,6 +314,15 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
     setSelected(hex);
     setFlyToken((value) => value + 1);
     setQuery("");
+    setSearchOpen(false);
+  }
+
+  function goHome() {
+    setTv(false);
+    setSelected(null);
+    setSearchOpen(false);
+    setQuery("");
+    setZoom({ kind: "fit", n: Date.now() });
   }
 
   function pickFromBoard(hex: string) {
@@ -353,103 +381,123 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         }}
       />
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 p-3 sm:p-4">
-        <div className="pointer-events-auto flex flex-col gap-2 rounded-2xl bg-popover/92 p-2 shadow-[0_12px_40px_rgba(60,40,20,0.16)] ring-1 ring-foreground/10 backdrop-blur-md sm:flex-row sm:items-center">
-          <div className="px-2 pt-1 sm:pt-0">
-            <h1 className="font-display text-[1.65rem] leading-none tracking-tight">Tiny AUH</h1>
-            <p className="text-[0.65rem] tracking-[0.16em] text-muted-foreground uppercase">Zayed International</p>
-          </div>
-          <div className="relative min-w-0 flex-1">
-            <label className="sr-only" htmlFor="flight-search">
-              Search by flight, callsign, or registration
-            </label>
-            <Input
-              id="flight-search"
-              ref={searchRef}
-              value={query}
-              placeholder="Flight, callsign, or registration"
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && matches[0]) choose(matches[0].hex);
-              }}
-              autoComplete="off"
-            />
-            {query.trim() && (
-              <ul className="absolute top-[calc(100%+6px)] right-0 left-0 z-40 overflow-hidden rounded-xl bg-popover shadow-lg ring-1 ring-foreground/10">
-                {matches.length === 0 ? (
-                  <li className="px-3 py-2 text-sm text-muted-foreground">No aircraft matches that.</li>
-                ) : (
-                  matches.map((plane) => (
-                    <li key={plane.hex}>
-                      <button
-                        type="button"
-                        className="flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left hover:bg-muted"
-                        onClick={() => choose(plane.hex)}
-                      >
-                        <span className="font-medium">{flightTitle(plane.callsign) || plane.registration}</span>
-                        <span className="truncate text-xs text-muted-foreground">
-                          {plane.registration} · {plane.typeCode || plane.typeName} · {phaseOf(plane).label}
-                        </span>
-                      </button>
-                    </li>
-                  ))
-                )}
-              </ul>
-            )}
-          </div>
-          <div className="flex items-center gap-1 overflow-x-auto">
-            <Button
-              variant={showBoard ? "secondary" : "outline"}
-              size="sm"
-              onClick={() => {
-                if (window.matchMedia("(min-width: 1024px)").matches) setShowBoard((value) => !value);
-                else setPanel("flights");
-              }}
-            >
-              <PlaneTakeoff />
-              Flights
-            </Button>
-            <Button variant={tv ? "default" : "outline"} size="sm" onClick={() => setTv((value) => !value)}>
-              {tv ? "Following" : "TV"}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setPanel("collection")}>
-              <BookMarked />
-              {collection.length}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setPanel("weather")}>
-              <CloudSun />
-              <span className="hidden sm:inline">Weather</span>
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setPanel("airport")}>
-              <Info />
-              <span className="hidden sm:inline">Airport</span>
-            </Button>
-          </div>
-          <div className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground sm:flex-col sm:items-end">
-            <span className="inline-flex items-center gap-1.5">
-              <span className={`size-1.5 rounded-full ${feedError ? "bg-destructive" : stale ? "bg-amber-500" : "bg-emerald-600"}`} />
-              {feedError ? "Feed quiet" : stale ? "Delayed" : "Live"}
-            </span>
-            <span suppressHydrationWarning>{clock ? `${formatGst(clock)} GST` : "GST"}</span>
-          </div>
-        </div>
-        {tv && (
-          <div className="pointer-events-auto mx-auto mt-2 flex w-fit items-center gap-2 rounded-full bg-popover/92 px-3 py-1.5 text-sm shadow-md ring-1 ring-foreground/10 backdrop-blur-md">
-            <span>
-              {follow.paused
-                ? "Follow paused"
-                : follow.hex
-                  ? `Following ${titleOf(aircraft.find((plane) => plane.hex === follow.hex))}`
-                  : "Waiting for a flight worth following"}
-            </span>
-            {follow.paused && (
-              <Button size="xs" variant="secondary" onClick={() => setResumeToken((value) => value + 1)}>
-                Resume
-              </Button>
-            )}
-          </div>
-        )}
+      <div className="pointer-events-none absolute top-3 left-4 z-30 select-none sm:top-4 sm:left-5">
+        <h1 className="font-display text-[1.9rem] leading-none tracking-tight [text-shadow:0_1px_14px_rgba(255,255,255,0.95)] dark:[text-shadow:0_1px_14px_rgba(0,0,0,0.85)]">
+          TinyAUH
+        </h1>
+        <p className="mt-1 flex items-center gap-1.5 text-[0.68rem] text-muted-foreground [text-shadow:0_1px_8px_rgba(255,255,255,0.9)] dark:[text-shadow:0_1px_8px_rgba(0,0,0,0.8)]">
+          <span className={`size-1.5 rounded-full ${feedError ? "bg-destructive" : stale ? "bg-amber-500" : "bg-emerald-600"}`} />
+          {feedError ? "Feed quiet" : stale ? "Delayed" : "Live"}
+          <span aria-hidden>·</span>
+          <span suppressHydrationWarning>{clock ? `${formatGst(clock)} GST` : "GST"}</span>
+        </p>
       </div>
+
+      <TooltipProvider delay={250}>
+        <nav
+          aria-label="Map tools"
+          className="pointer-events-auto absolute top-[4.75rem] left-3 z-30 flex flex-col gap-1 rounded-2xl bg-popover/90 p-1 shadow-[0_10px_30px_rgba(30,30,40,0.16)] ring-1 ring-foreground/10 backdrop-blur-md sm:left-4"
+        >
+          <RailButton label="Search flights" shortcut="/" active={searchOpen} onClick={() => setSearchOpen((value) => !value)}>
+            <Search />
+          </RailButton>
+          <RailButton
+            label="Arrivals and departures"
+            active={showBoard && wide}
+            onClick={() => {
+              if (wide) setShowBoard((value) => !value);
+              else setPanel("flights");
+            }}
+          >
+            <PlaneTakeoff />
+          </RailButton>
+          <RailButton label={tv ? "Stop following" : "TV mode: follow the action"} shortcut="T" active={tv} onClick={() => setTv((value) => !value)}>
+            <Tv />
+          </RailButton>
+          <RailButton label="Back to the airport" shortcut="0" onClick={goHome}>
+            <LocateFixed />
+          </RailButton>
+          <Separator className="mx-auto my-0.5 w-6" />
+          <RailButton label={`Collection: ${collection.length} spotted`} onClick={() => setPanel("collection")}>
+            <BookMarked />
+            {collection.length > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-4 rounded-full bg-primary px-1 text-center text-[0.6rem] leading-4 font-semibold text-primary-foreground tabular-nums">
+                {collection.length > 99 ? "99+" : collection.length}
+              </span>
+            )}
+          </RailButton>
+          <RailButton label="Field weather" onClick={() => setPanel("weather")}>
+            <CloudSun />
+          </RailButton>
+          <RailButton label="About the airport" onClick={() => setPanel("airport")}>
+            <Info />
+          </RailButton>
+        </nav>
+      </TooltipProvider>
+
+      {searchOpen && (
+        <div className="pointer-events-auto absolute top-[4.75rem] left-[4.25rem] z-40 w-[min(22rem,calc(100vw-5.25rem))] sm:left-[4.5rem]">
+          <label className="sr-only" htmlFor="flight-search">
+            Search by flight, callsign, or registration
+          </label>
+          <Input
+            id="flight-search"
+            ref={searchRef}
+            autoFocus
+            value={query}
+            placeholder="Flight, callsign, or registration"
+            className="h-10 rounded-xl bg-popover/95 shadow-[0_10px_30px_rgba(30,30,40,0.16)] backdrop-blur-md"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && matches[0]) choose(matches[0].hex);
+              if (event.key === "Escape") {
+                setQuery("");
+                setSearchOpen(false);
+              }
+            }}
+            autoComplete="off"
+          />
+          {query.trim() && (
+            <ul className="mt-1.5 overflow-hidden rounded-xl bg-popover shadow-lg ring-1 ring-foreground/10">
+              {matches.length === 0 ? (
+                <li className="px-3 py-2 text-sm text-muted-foreground">No aircraft matches that.</li>
+              ) : (
+                matches.map((plane) => (
+                  <li key={plane.hex}>
+                    <button
+                      type="button"
+                      className="flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left hover:bg-muted"
+                      onClick={() => choose(plane.hex)}
+                    >
+                      <span className="font-medium">{flightTitle(plane.callsign) || plane.registration}</span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        {plane.registration} · {plane.typeCode || plane.typeName} · {phaseOf(plane).label}
+                      </span>
+                    </button>
+                  </li>
+                ))
+              )}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {tv && (
+        <div className="pointer-events-auto absolute top-[4.75rem] right-3 z-30 flex max-w-[calc(100vw-5.5rem)] items-center gap-2 rounded-full bg-popover/92 px-3 py-1.5 text-sm shadow-md ring-1 ring-foreground/10 backdrop-blur-md sm:top-4 sm:right-auto sm:left-1/2 sm:-translate-x-1/2">
+          <span className="truncate">
+            {follow.paused
+              ? "Follow paused"
+              : follow.hex
+                ? `Following ${titleOf(aircraft.find((plane) => plane.hex === follow.hex))}`
+                : "Waiting for a flight worth following"}
+          </span>
+          {follow.paused && (
+            <Button size="xs" variant="secondary" onClick={() => setResumeToken((value) => value + 1)}>
+              Resume
+            </Button>
+          )}
+        </div>
+      )}
 
       <div className="pointer-events-auto absolute top-1/2 right-3 z-30 flex -translate-y-1/2 flex-col gap-1">
         <Button size="icon" variant="outline" className="bg-popover/90 backdrop-blur-md" onClick={() => setZoom({ kind: "in", n: Date.now() })} aria-label="Zoom in">
@@ -457,9 +505,6 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         </Button>
         <Button size="icon" variant="outline" className="bg-popover/90 backdrop-blur-md" onClick={() => setZoom({ kind: "out", n: Date.now() })} aria-label="Zoom out">
           <Minus />
-        </Button>
-        <Button size="icon" variant="outline" className="bg-popover/90 backdrop-blur-md" onClick={() => setZoom({ kind: "fit", n: Date.now() })} aria-label="Fit the airport">
-          <ScanSearch />
         </Button>
         <Button
           size="icon"
@@ -488,8 +533,8 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         </Button>
       </div>
 
-      {showBoard && (
-        <aside className="pointer-events-auto absolute top-[5.5rem] left-4 z-20 hidden w-[23rem] rounded-2xl bg-popover/92 p-2 shadow-[0_12px_40px_rgba(30,20,10,0.22)] ring-1 ring-foreground/10 backdrop-blur-md lg:block">
+      {showBoard && !searchOpen && (
+        <aside className="pointer-events-auto absolute top-[4.75rem] left-[4.5rem] z-20 hidden w-[23rem] rounded-2xl bg-popover/92 p-2 shadow-[0_12px_40px_rgba(30,20,10,0.22)] ring-1 ring-foreground/10 backdrop-blur-md lg:block">
           <FlightBoard board={board} state={boardState} now={now} onPick={pickFromBoard} selectedHex={selected} />
         </aside>
       )}
@@ -587,7 +632,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
 
       {showHint && !toast && !selectedPlane && (
         <div className="pointer-events-auto absolute inset-x-3 bottom-8 z-20 flex items-start justify-between gap-3 rounded-2xl bg-popover/90 px-3 py-2 text-sm shadow-md ring-1 ring-foreground/10 sm:left-4 sm:w-[22rem]">
-          <p>Scroll or pinch to move around. Click an aircraft. A few buildings answer if you click them.</p>
+          <p>Scroll or pinch to move around. Click an aircraft, a bus, or a stop. The target button on the left brings you back to the airport.</p>
           <button
             type="button"
             className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
@@ -721,6 +766,43 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         </DialogContent>
       </Dialog>
     </main>
+  );
+}
+
+function RailButton({
+  label,
+  shortcut,
+  active = false,
+  onClick,
+  children,
+}: {
+  label: string;
+  shortcut?: string;
+  active?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            size="icon-lg"
+            variant={active ? "default" : "ghost"}
+            className="relative rounded-xl"
+            aria-label={label}
+            aria-pressed={active}
+            onClick={onClick}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="right" sideOffset={8}>
+        {label}
+        {shortcut && <kbd className="rounded bg-background/20 px-1 font-mono text-[0.65rem]">{shortcut}</kbd>}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

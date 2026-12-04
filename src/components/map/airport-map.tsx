@@ -206,6 +206,7 @@ export function AirportMap({
       lastClick: null as { t: number; x: number; y: number } | null,
       clickTimer: 0 as number | ReturnType<typeof setTimeout>,
       zoomAnim: null as { x: number; y: number; from: number; to: number; start: number } | null,
+      camAnim: null as { from: Camera; to: Camera; start: number } | null,
       picked: null as string | null,
       hoverMark: null as string | null,
     };
@@ -275,6 +276,7 @@ export function AirportMap({
       overlay.setPointerCapture(event.pointerId);
       const point = localPoint(event);
       state.pointers.set(event.pointerId, point);
+      state.camAnim = null;
       if (state.pointers.size === 1) {
         const [wx, wy] = viewportToWorld(camRef.current, viewRef.current, point.x, point.y);
         state.drag = { x: point.x, y: point.y, wx, wy, moved: false };
@@ -359,6 +361,7 @@ export function AirportMap({
       const sy = event.clientY - rect.top;
       const factor = event.deltaY > 0 ? 1.08 : 0.92;
       state.zoomAnim = null;
+      state.camAnim = null;
       zoomAtViewport(camRef.current, viewRef.current, sx, sy, camRef.current.mpp * factor);
       pauseFollow(state);
     };
@@ -461,6 +464,15 @@ export function AirportMap({
         zoomAtViewport(camRef.current, view, state.zoomAnim.x, state.zoomAnim.y, mpp);
         if (k >= 1) state.zoomAnim = null;
       }
+      if (state.camAnim) {
+        const { from, to, start } = state.camAnim;
+        const k = Math.min(1, (now - start) / 1100);
+        const e = k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2;
+        camRef.current.cx = from.cx + (to.cx - from.cx) * e;
+        camRef.current.cy = from.cy + (to.cy - from.cy) * e;
+        camRef.current.mpp = from.mpp * (to.mpp / from.mpp) ** e;
+        if (k >= 1) state.camAnim = null;
+      }
       if (props.feedSeq !== state.seenFeed) {
         state.seenFeed = props.feedSeq;
         ingest(tracksRef.current, props.aircraft, props.clockSkew, Date.now());
@@ -470,7 +482,11 @@ export function AirportMap({
       if (props.zoomToken && props.zoomToken.n !== state.zoomSeen) {
         state.zoomSeen = props.zoomToken.n;
         if (props.zoomToken.kind === "fit") {
-          camRef.current = fitCamera(airport.bounds, w, h);
+          const home = fitCamera(airport.bounds, w, h);
+          state.zoomAnim = null;
+          state.flyUntil = 0;
+          if (reduced) camRef.current = home;
+          else state.camAnim = { from: { ...camRef.current }, to: home, start: now };
         } else {
           const factor = props.zoomToken.kind === "in" ? 0.8 : 1.25;
           zoomAtViewport(camRef.current, view, w / 2, h / 2, camRef.current.mpp * factor);
