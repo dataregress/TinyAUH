@@ -111,8 +111,9 @@ function classify(plane: LiveAircraft, route: FlightRoute | null): BoardFlight |
   let kind: BoardKind | null = null;
   let guessed = false;
   if (route) {
-    if (isHome(route.destination)) kind = "arr";
-    else if (isHome(route.origin)) kind = "dep";
+    const climbingOut = !plane.onGround && (plane.vertRateFpm ?? 0) > 300;
+    if (isHome(route.destination) && !(route.onward && climbingOut)) kind = "arr";
+    else if (isHome(route.origin) || route.onward) kind = "dep";
     else return null;
   } else if (!plane.onGround && plane.distanceNm < 30) {
     const vr = plane.vertRateFpm ?? 0;
@@ -152,7 +153,7 @@ function classify(plane: LiveAircraft, route: FlightRoute | null): BoardFlight |
     callsign: plane.callsign,
     flight: route?.flight && /^([A-Z]{2}|[A-Z]\d|\d[A-Z])\d{1,4}[A-Z]?$/.test(route.flight) ? route.flight : plane.callsign,
     airline: route?.airline ?? null,
-    other: kind === "arr" ? (route?.origin ?? null) : (route?.destination ?? null),
+    other: kind === "arr" ? (route?.origin ?? null) : (route?.onward ?? route?.destination ?? null),
     typeCode: plane.typeCode,
     registration: plane.registration,
     stage,

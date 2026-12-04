@@ -5,6 +5,7 @@ import { lightingAt, solarElevation } from "../src/lib/lighting";
 import { closedRunway, favoredDirection } from "../src/lib/runways";
 import { phaseOf } from "../src/lib/aircraft";
 import { busesAt, clockText, departuresAt } from "../src/lib/transit";
+import { parseVrs } from "../src/lib/routes";
 
 const south = airport.runways.find((runway) => runway.ref === "13R/31L");
 const north = airport.runways.find((runway) => runway.ref === "13L/31R");
@@ -26,6 +27,17 @@ assert.ok(eveningEl < 0, `evening elevation ${eveningEl}`);
 assert.ok(morningEl > -5 && morningEl < 20, `morning elevation ${morningEl}`);
 assert.equal(lightingAt(noon, 24.433, 54.651), "day");
 assert.equal(lightingAt(evening, 24.433, 54.651), "night");
+
+const stop = (icao: string, iata: string, location: string) => ({ icao, iata, location, name: `${location} airport` });
+const auh = stop("OMAA", "AUH", "Abu Dhabi");
+const jed = stop("OEJN", "JED", "Jeddah");
+const bom = stop("VABB", "BOM", "Mumbai");
+assert.equal(parseVrs({ _airports: [auh, jed] })?.destination?.iata, "JED");
+assert.equal(parseVrs({ _airports: [jed, auh] })?.origin?.iata, "JED");
+const via = parseVrs({ _airports: [bom, auh, jed] });
+assert.deepEqual([via?.origin?.iata, via?.destination?.iata, via?.onward?.iata], ["BOM", "AUH", "JED"]);
+assert.equal(parseVrs({ _airports: [auh, jed, bom] })?.destination?.iata, "JED");
+assert.equal(parseVrs({ _airports: [auh] }), null);
 
 assert.equal(favoredDirection(300, 14), "31");
 assert.equal(favoredDirection(140, 12), "13");

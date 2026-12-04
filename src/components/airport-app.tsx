@@ -576,6 +576,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
           {route?.origin && route.destination && (
             <p className="mt-2 text-sm">
               Scheduled {route.origin.city} {route.origin.iata} to {route.destination.city} {route.destination.iata}
+              {route.onward && `, continuing to ${route.onward.city} ${route.onward.iata}`}
             </p>
           )}
           {routeState === "loading" && <p className="mt-2 text-sm text-muted-foreground">Looking up the scheduled route…</p>}
@@ -763,7 +764,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
                   2026 along OpenStreetMap roads. Abu Dhabi publishes no live bus positions, so these are where the buses should
                   be, not tracked. Click a teal stop sign for its next buses.
                 </p>
-                <p>Scheduled routes from adsbdb. They are airline schedules, not the clearance the crew was given.</p>
+                <p>Scheduled routes from the community-maintained Virtual Radar Server route database (via adsb.lol), with adsbdb as a fallback and for airline names. They are airline schedules, not the clearance the crew was given.</p>
                 <p>Weather from the Aviation Weather Center METAR and TAF for OMAA.</p>
                 <p>The illustration is drawn in your browser from OpenStreetMap buildings, roads, stands and taxiways.</p>
                 <p>Arrivals and departures come from aircraft within 200 nm whose scheduled route starts or ends at AUH.</p>

@@ -5,6 +5,8 @@ export type FlightRoute = {
   flight: string | null;
   origin: Place | null;
   destination: Place | null;
+  /** Next stop when AUH is an intermediate stop; origin and destination then describe the leg into AUH. */
+  onward?: Place | null;
 };
 
 const cache = new Map<string, { at: number; route: FlightRoute | null }>();
@@ -48,23 +50,66 @@ export async function lookupRoute(callsign: string): Promise<FlightRoute | null>
   if (!spendBudget()) return null;
   const job = (async () => {
     try {
-      const response = await fetch(`https://api.adsbdb.com/v0/callsign/${callsign}`, {
-        headers: { Accept: "application/json", "User-Agent": "TinyAUH/1.0" },
-        signal: AbortSignal.timeout(8000),
-        cache: "no-store",
-      });
-      if (response.status === 429 || response.status >= 500) return null;
-      const route = response.ok ? parseRoute(await response.json()) : null;
-      remember(callsign, route);
+      const [vrs, adsbdb] = await Promise.all([
+        fetchJson(`https://vrs-standing-data.adsb.lol/routes/${callsign.slice(0, 2)}/${callsign}.json`),
+        fetchJson(`https://api.adsbdb.com/v0/callsign/${callsign}`),
+      ]);
+      if (vrs === undefined && adsbdb === undefined) return null;
+      const listed = adsbdb ? parseRoute(adsbdb) : null;
+      const legs = vrs ? parseVrs(vrs) : null;
+      // adsbdb keeps retired routes for years; the VRS standing data is corrected by the community as schedules change.
+      const route: FlightRoute | null = legs
+        ? { airline: listed?.airline ?? null, flight: listed?.flight ?? null, ...legs }
+        : listed;
+      if (vrs !== undefined || route) remember(callsign, route);
       return route;
-    } catch {
-      return null;
     } finally {
       inflight.delete(callsign);
     }
   })();
   inflight.set(callsign, job);
   return job;
+}
+
+/** Parsed JSON, null when the source has no record, undefined when it could not be reached. */
+async function fetchJson(url: string): Promise<unknown> {
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: "application/json", "User-Agent": "TinyAUH/1.0" },
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) return undefined;
+    return await response.json();
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseVrs(payload: unknown): Pick<FlightRoute, "origin" | "destination" | "onward"> | null {
+  if (!payload || typeof payload !== "object") return null;
+  const airports = (payload as { _airports?: unknown })._airports;
+  if (!Array.isArray(airports) || airports.length < 2) return null;
+  const stops = airports
+    .map((value) => {
+      if (!value || typeof value !== "object") return null;
+      const a = value as Record<string, unknown>;
+      if (typeof a.icao !== "string") return null;
+      const iata = typeof a.iata === "string" && a.iata ? a.iata : a.icao;
+      return {
+        iata,
+        icao: a.icao,
+        city: typeof a.location === "string" && a.location ? a.location : iata,
+        name: typeof a.name === "string" && a.name ? a.name : iata,
+      } satisfies Place;
+    })
+    .filter((stop): stop is Place => stop !== null);
+  if (stops.length < 2) return null;
+  const here = stops.findIndex(isHome);
+  if (here === -1) return { origin: stops[0], destination: stops[stops.length - 1] };
+  if (here === 0) return { origin: stops[0], destination: stops[1] };
+  return { origin: stops[here - 1], destination: stops[here], onward: stops[here + 1] ?? null };
 }
 
 function remember(callsign: string, route: FlightRoute | null) {
