@@ -1,8 +1,8 @@
-# [TinyAUH]https://tinyauh.apps.grok.bot/
+# TinyAUH
 
 A small live model of Zayed International Airport in Abu Dhabi. Real aircraft taxi, take off, and land on an illustrated model of the field, with Terminal A and the other buildings drawn as shaded 3D blocks. Airside vehicles that carry transponders drive around between them, and the public buses that serve the airport run to their timetable. The airport sits in a hole in the clouds, and at night the taxiway centrelines, runway edges, and aprons light up. There is no air traffic control audio because that feed is not available.
 
-
+Visit here: https://tinyauh.apps.grok.bot
 
 ## Run it
 
