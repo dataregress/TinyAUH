@@ -10,7 +10,7 @@ const SEMI_ALONG = 4700;
 const SEMI_ACROSS = 3500;
 
 const TONES: Record<Lighting, { light: number[]; dark: number[]; max: number }> = {
-  day: { light: [250, 247, 241], dark: [206, 201, 194], max: 0.96 },
+  day: { light: [250, 251, 252], dark: [204, 208, 213], max: 0.96 },
   dusk: { light: [246, 214, 190], dark: [150, 120, 130], max: 0.95 },
   night: { light: [66, 70, 84], dark: [30, 32, 40], max: 0.94 },
 };

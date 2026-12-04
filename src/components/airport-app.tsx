@@ -313,7 +313,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
   }
 
   return (
-    <main className="relative h-dvh overflow-hidden bg-[#e4d0aa] text-foreground dark:bg-[#17140f]">
+    <main className="relative h-dvh overflow-hidden bg-[#d6d9d8] text-foreground dark:bg-[#14161b]">
       <AirportMap
         aircraft={aircraft}
         feedSeq={feedSeq}

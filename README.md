@@ -1,6 +1,6 @@
 # Tiny AUH
 
-A small live model of Zayed International Airport in Abu Dhabi, after [Tiny SFO](https://tinysfo.com/). Real aircraft taxi, take off, and land on a hand-drawn style illustration of the field. The airport sits in a hole in the clouds, and at night the taxiway centrelines, runway edges, and aprons light up. There is no air traffic control audio because that feed is not available.
+A small live model of Zayed International Airport in Abu Dhabi, after [Tiny SFO](https://tinysfo.com/). Real aircraft taxi, take off, and land on an illustrated model of the field, with Terminal A and the other buildings drawn as shaded 3D blocks. The airport sits in a hole in the clouds, and at night the taxiway centrelines, runway edges, and aprons light up. There is no air traffic control audio because that feed is not available.
 
 ## Run it
 

@@ -24,14 +24,14 @@ export function drawLabels(
     const main = label.text === "Terminal A";
     ctx.font = `${main ? 650 : 600} ${main ? 15 : 11}px ${font}`;
     ctx.lineWidth = 4;
-    ctx.strokeStyle = night ? "rgba(14, 14, 20, 0.85)" : "rgba(250, 244, 232, 0.92)";
+    ctx.strokeStyle = night ? "rgba(14, 16, 22, 0.85)" : "rgba(255, 255, 255, 0.92)";
     ctx.strokeText(label.text, sx, sy);
-    ctx.fillStyle = night ? "#f3eadc" : "#2a2118";
+    ctx.fillStyle = night ? "#eceef2" : "#1f242b";
     ctx.fillText(label.text, sx, sy);
     if ("note" in label && label.note && cam.mpp < 6) {
       ctx.font = `500 9px ${font}`;
       ctx.strokeText(label.note, sx, sy + 12);
-      ctx.fillStyle = night ? "#e0b48a" : "#8a5a3a";
+      ctx.fillStyle = night ? "#c5ccd6" : "#56606c";
       ctx.fillText(label.note, sx, sy + 12);
     }
   }

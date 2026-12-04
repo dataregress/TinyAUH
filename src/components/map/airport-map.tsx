@@ -646,7 +646,7 @@ function drawWindsock(
   const heading = ((windDir ?? 310) + 180) % 360;
   ctx.save();
   ctx.translate(sx, sy);
-  ctx.strokeStyle = lighting === "night" ? "#d9c7a4" : "#5c4632";
+  ctx.strokeStyle = lighting === "night" ? "#c9ced6" : "#3c444e";
   ctx.lineWidth = 1.4;
   ctx.beginPath();
   ctx.moveTo(0, 2);
@@ -686,7 +686,7 @@ function drawScale(
   const label = nice >= 1000 ? `${nice / 1000} km` : `${Math.round(nice)} m`;
   const x = width - 36 - px;
   const y = height - 36;
-  ctx.strokeStyle = lighting === "night" ? "#f3eadc" : "#2a2118";
+  ctx.strokeStyle = lighting === "night" ? "#eceef2" : "#1f242b";
   ctx.fillStyle = ctx.strokeStyle;
   ctx.lineWidth = 1.4;
   ctx.beginPath();
