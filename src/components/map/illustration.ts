@@ -70,7 +70,10 @@ const C = {
   roofs: ["#e9e9e6", "#dfe0dd", "#f1f1ef", "#d6d7d4", "#e4e4e1", "#dadbd8", "#eeeeeb"],
   outline: "rgba(44, 50, 58, 0.5)",
   shadow: "rgba(36, 44, 56, 0.22)",
-  terminalRoof: "#f4f5f5",
+  terminalRoof: "#e3dcc6",
+  terminalHub: "#dbd3bb",
+  terminalTrim: "rgba(118, 102, 70, 0.07)",
+  terminalRib: "rgba(128, 112, 80, 0.42)",
   glass: "#8ea4b3",
   glassNight: "#f6cd8e",
   glassDusk: "#e8bd96",
@@ -198,7 +201,7 @@ function terminalSolids() {
       if (t.status === "open") {
         solids.push(makeBuilding(pts, PIER_H, 2000 + i, { roof: C.terminalRoof, wall: C.glass, style: "glass", holes }));
         const hub = clipConvex(oriented(pts, true), circle);
-        if (hub.length >= 6) solids.push(makeBuilding(hub, HUB_H, 2100 + i, { roof: C.terminalRoof, wall: C.glass, style: "hub", z0: PIER_H }));
+        if (hub.length >= 6) solids.push(makeBuilding(hub, HUB_H, 2100 + i, { roof: C.terminalHub, wall: C.glass, style: "hub", z0: PIER_H }));
       } else {
         const vip = t.status === "vip";
         solids.push(makeBuilding(pts, vip ? 12 : 15, 2000 + i, { roof: vip ? C.vip : C.former, style: "concrete", holes }));
@@ -742,7 +745,7 @@ function paintSolid(ctx: CanvasRenderingContext2D, b: Building, lean: number, mp
         ctx.beginPath();
         path(ctx, b.pts, true, 0, l1);
         for (const hole of b.holes) path(ctx, hole, true, 0, l1);
-        ctx.strokeStyle = ink("rgba(96, 110, 128, 0.07)");
+        ctx.strokeStyle = ink(C.terminalTrim);
         ctx.lineWidth = width;
         ctx.stroke();
       }
@@ -758,19 +761,19 @@ function paintSolid(ctx: CanvasRenderingContext2D, b: Building, lean: number, mp
           ctx.moveTo(HUB.x + r, cy);
           ctx.arc(HUB.x, cy, r, 0, Math.PI * 2);
         }
-        ctx.strokeStyle = ink("rgba(112, 126, 142, 0.42)");
+        ctx.strokeStyle = ink(C.terminalRib);
         ctx.lineWidth = Math.max(0.5, 0.5 * px);
         ctx.stroke();
         ctx.beginPath();
         ctx.arc(HUB.x, cy, 34, 0, Math.PI * 2);
-        ctx.fillStyle = lit ? (lighting === "night" ? C.glassNight : C.glassDusk) : "#c9d6de";
+        ctx.fillStyle = lit ? (lighting === "night" ? C.glassNight : C.glassDusk) : "#97a8b0";
         ctx.fill();
         ctx.strokeStyle = ink(C.outline);
         ctx.stroke();
       } else if (mpp < 1.6) {
         ctx.beginPath();
         path(ctx, b.pts, true, 0, l1);
-        ctx.strokeStyle = ink("rgba(255, 255, 255, 0.9)");
+        ctx.strokeStyle = ink("rgba(244, 238, 220, 0.9)");
         ctx.lineWidth = 2.2;
         ctx.stroke();
       }
