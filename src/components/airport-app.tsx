@@ -656,7 +656,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
         </div>
       )}
 
-      <p className="pointer-events-auto absolute inset-x-0 bottom-1 z-20 text-center text-[10px] text-muted-foreground">
+      <p className="pointer-events-auto absolute bottom-1 left-3 z-20 max-w-[calc(100%-1.5rem)] truncate text-left text-[10px] text-muted-foreground sm:left-4">
         <button type="button" className="underline-offset-2 hover:underline" onClick={() => setPanel("sources")}>
           {source ? `Aircraft ${source}` : "Aircraft feed"} · Buses by timetable · Map © OpenStreetMap · Weather AWC
         </button>
@@ -669,7 +669,7 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
       </p>
 
       <Dialog open={panel !== null} onOpenChange={(open) => !open && setPanel(null)}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
           {panel === "weather" && (
             <>
               <DialogHeader>
@@ -771,6 +771,18 @@ export function AirportApp({ fontFamily }: { fontFamily: string }) {
                 <p>Map geometry © OpenStreetMap contributors, ODbL. Runway facts from the UAE GCAA AIP.</p>
                 <p>Not affiliated with Abu Dhabi Airports or Etihad Airways. {found.length} of {places} places found.</p>
               </div>
+              <p className="border-t border-border pt-3 text-sm">
+                Built by{" "}
+                <a
+                  href="https://www.linkedin.com/in/waqa5ahm3d/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium underline underline-offset-2 hover:text-primary"
+                >
+                  Waqas Ahmed
+                </a>{" "}
+                <span className="text-muted-foreground">on LinkedIn</span>
+              </p>
             </>
           )}
         </DialogContent>
